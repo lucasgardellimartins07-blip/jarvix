@@ -1,0 +1,157 @@
+# Jarvix — configuração geral.
+# Para sobrescrever coisas só nesta máquina sem sujar o arquivo principal,
+# crie um config/settings.local.yaml com as mesmas chaves (ele tem prioridade).
+
+audio:
+  # Microfone. Pode ser:
+  #   null  -> segue o padrão do Windows. É a opção PORTÁTIL: ao plugar o
+  #            headset em qualquer PC, o Windows o torna padrão e o Jarvix
+  #            o encontra sozinho.
+  #   nome  -> um pedaço do nome do dispositivo. Fixa um microfone
+  #            específico, útil quando há vários plugados ao mesmo tempo.
+  #            Atenção: "High Definition Audio Device" é o nome da PLACA de
+  #            som desta máquina, não do headset — em outro PC ele muda.
+  #   número-> o índice do dispositivo. O menos confiável: os índices mudam
+  #            toda vez que você pluga ou desconecta algo.
+  #
+  # Em qualquer caso o Jarvix testa os drivers e fica com o primeiro que
+  # aceite gravar em 16 kHz mono (o WASAPI recusa, e ele pula sozinho).
+  #
+  # Veja as opções com:      python tools/list_devices.py
+  # Confira a captação com:  python tools/mic_test.py
+  input_device: null
+
+  # Qual canal da entrada carrega o microfone. Mic de headset ligado numa
+  # entrada estéreo às vezes manda sinal só no canal 1, e o canal 0 fica mudo.
+  # Se o mic_test.py acusar silêncio com pico alto, rode o mic_diagnose.py.
+  input_channel: 0
+
+  # Ganho de entrada. Microfone de headset costuma entregar sinal bem abaixo do
+  # que o VAD e o Whisper esperam, e o "Microphone Boost" do Windows fica
+  # escondido no painel de som antigo. Corrigir aqui funciona sempre.
+  #   "auto"  -> ajusta sozinho, só quando há sinal de verdade (recomendado)
+  #   1.0     -> desliga o ganho
+  #   8.0     -> multiplicador fixo, se preferir previsibilidade
+  # O tools/mic_test.py sugere um valor fixo com base no que ele mediu.
+  gain: auto
+
+  # Sensibilidade da detecção de voz: 0.0 (pega tudo) a 1.0 (só voz muito clara).
+  # Se ele ficar disparando com barulho de fundo, suba para 0.6 ou 0.7.
+  vad_threshold: 0.5
+
+  # Quanto silêncio (ms) encerra uma frase. Aumente se ele cortar você no meio.
+  silence_ms: 700
+
+  # Trechos mais curtos que isso são ignorados (tosse, clique, "ãh").
+  min_speech_ms: 300
+
+  # Corte de segurança para não gravar eternamente.
+  max_speech_ms: 12000
+
+  # Áudio guardado ANTES do gatilho, para não perder a primeira sílaba.
+  pre_roll_ms: 320
+
+stt:
+  # Modelo que fica sempre ouvindo para achar a palavra "Jarvix".
+  # O "tiny" foi testado e não serve: ele ouvia "Já é isso?" e "Alexa" no
+  # lugar de "Jarvix". Quando este é igual ao command_model, o Jarvix carrega
+  # um modelo só e reaproveita — não custa memória a mais.
+  wake_model: small
+
+  # Modelo que entende o comando (só roda depois de acordar).
+  # tiny < base < small < medium. Se achar lento, troque para "base".
+  command_model: small
+
+  # int8 é o mais rápido em CPU. Use "float32" só se notar muito erro.
+  compute_type: int8
+  language: pt
+  beam_size: 1
+
+  # Palavras que o Whisper não conhece. Esta linha é o que faz "Jarvix" ser
+  # reconhecido: sem ela o modelo escreve "Jervix", "Jarvik", "Jardim X".
+  # Coloque outros nomes próprios seus aqui, separados por espaço.
+  hotwords: Jarvix
+
+  # Confiança mínima para aceitar um trecho (0 = perfeito, mais negativo = pior).
+  # Perto de zero descarta fala boa: frases curtas em português ficam
+  # normalmente entre -1.0 e -1.5. Só suba se ele inventar texto no silêncio.
+  min_avg_logprob: -2.0
+
+wake:
+  word: Jarvix
+
+  # Rede de segurança para quando o Whisper errar a grafia mesmo com o
+  # hotwords. Todas estas apareceram em testes reais. Adicione o que surgir
+  # no log em "Sem ativação (melhor: 'xxx' = NN)".
+  # CUIDADO: não coloque aqui nada que soe como palavra comum. "já avisar"
+  # apareceu numa transcrição, mas casaria com "já avisei" numa conversa
+  # normal e o assistente dispararia sozinho.
+  variants:
+    - jarvix
+    - jarvis
+    - jarves
+    - jarvez
+    - jarvic
+    - jarvies
+    - charvix
+    - jervix
+    - jervis
+    - jervi
+    - jarvik
+    - jarvics
+
+  # 0 a 100. Menor = ativa mais fácil (e dispara sozinho mais vezes).
+  threshold: 82
+
+  reply: "Pois não?"
+  beep: true
+
+  # Segundos de espera pelo comando depois de acordar.
+  command_timeout_s: 8.0
+
+  # Permite dizer tudo de uma vez: "Jarvix, ativar modo trabalho".
+  allow_inline_command: true
+
+tts:
+  # edge = vozes neurais da Microsoft (precisa de internet, cai para o SAPI sozinho)
+  # sapi = voz do Windows, offline e robótica
+  engine: edge
+
+  # Veja as opções com: python tools/list_voices.py
+  # Masculinas: pt-BR-AntonioNeural, pt-BR-FabioNeural, pt-BR-JulioNeural
+  # Femininas:  pt-BR-FranciscaNeural, pt-BR-ThalitaNeural, pt-BR-LeilaNeural
+  voice: pt-BR-AntonioNeural
+
+  # Velocidade e volume: "+20%", "-10%", "+0%"...
+  rate: "+8%"
+  volume: "+0%"
+
+  # Voz usada no fallback offline (esta máquina só tem a Maria em pt-BR).
+  sapi_voice: Maria
+
+speaker:
+  # Trava por voz: só quem estiver em voices/ pode usar comandos com require_auth.
+  enabled: true
+
+  # strict = bloqueia quem não reconhecer
+  # warn   = deixa passar e só registra no log (use para calibrar o threshold)
+  mode: warn
+
+  # Similaridade mínima (0 a 1). Menor = mais permissivo.
+  # Este 0.58 é o valor calibrado pelo enroll.py em 02/09/2026: o cadastro do
+  # 'lucas' teve 0.699 num teste com gravação que ficou de fora, e a margem de
+  # 0.12 abaixo disso absorve variação de dia ruim, gripe e distância do mic.
+  threshold: 0.58
+
+  deny_reply: "Desculpe, não reconheci sua voz."
+
+behavior:
+  unknown_reply: "Não entendi o comando."
+
+  # Quão parecida a frase precisa ser de alguma do commands.yaml (0 a 100).
+  intent_threshold: 78
+
+  log_level: INFO
+
+  confirm_yes: [sim, isso, confirma, confirmar, pode, claro, aham, positivo]
+  confirm_no: [não, nao, cancela, cancelar, esquece, para, negativo]

@@ -1,0 +1,47 @@
+# Tudo aqui é recriado pelo install.ps1 ou gerado em uso.
+# O passo a passo para recuperar cada item está no README, em
+# "Instalação a partir do GitHub".
+
+# --- ambiente Python (install.ps1 recria) ---
+# A .venv tem caminhos absolutos desta máquina e ocupa ~1.2 GB.
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- modelos baixados: Whisper e ECAPA (install.ps1 rebaixa, ~700 MB) ---
+models/
+
+# --- ícone dos atalhos (install.ps1 gera com tools/make_icon.py) ---
+assets/jarvix.ico
+
+# --- perfis de voz: dados biométricos, nunca versionar ---
+# Cada um cadastra a própria voz com tools/enroll.py.
+voices/
+
+# --- logs ---
+logs/
+*.log
+
+# --- config local com caminhos/segredos da máquina ---
+config/settings.local.yaml
+.env
+
+# --- saída do package.ps1 ---
+*.zip
+
+# --- anotações pessoais ---
+util.txt
+
+# --- editores e Windows ---
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

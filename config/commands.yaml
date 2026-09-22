@@ -1,0 +1,205 @@
+# Jarvix — seus comandos.
+#
+# Cada comando tem:
+#   id            nome interno, único
+#   phrases       jeitos de falar a mesma coisa (quanto mais variações, melhor)
+#   reply         o que ele fala ANTES de executar (opcional)
+#   require_auth  true = só voz cadastrada em voices/ pode rodar
+#   confirm       pergunta um "tem certeza?" e espera um "sim" (opcional)
+#   enabled       false desliga o comando sem apagar
+#   actions       a lista de coisas a fazer, em ordem
+#
+# Tipos de ação disponíveis:
+#   xampp    op: start|stop, services: [apache, mysql]
+#   vscode   paths: [...]        (uma janela para cada)
+#   batch    path: scripts/x.bat, args: [...], wait: false, console: false
+#   shell    command: "..." ou [lista], cwd:, wait: false, console: false
+#   open     target: URL, pasta, arquivo ou nome de app
+#   media    op: volume_up|volume_down|mute|play_pause|next|previous|stop, steps: 5
+#   system   op: lock|sleep|shutdown|restart|cancel, delay: 15
+#   say      text: "..."
+#   builtin  op: time|date|xampp_status
+#
+# Depois de editar: menu da bandeja -> "Recarregar comandos" (não precisa reiniciar).
+
+commands:
+  # ------------------------------------------------------------ modo trabalho
+  #
+  # ESTES COMANDOS SAO DESTA MAQUINA. Num PC diferente, C:/xampp e as
+  # pastas de C:/DEV nao existem, e ele vai responder "Nao consegui.
+  # A pasta ... nao existe". Ajuste os caminhos ou ponha 'enabled: false'.
+  # Os demais comandos (hora, data, volume, sites) funcionam em qualquer PC.
+
+  - id: modo_trabalho
+    phrases:
+      - ativar modo trabalho
+      - ativa o modo trabalho
+      - ligar modo trabalho
+      - liga o modo trabalho
+      - iniciar modo trabalho
+      - modo trabalho
+      - hora de trabalhar
+    reply: "Ok, ativando o modo trabalho."
+    require_auth: true
+    actions:
+      - type: xampp
+        op: start
+        services: [apache, mysql]
+      - type: vscode
+        paths:
+          - "C:/DEV/api_lingueto"
+          - "C:/DEV/app_inglesh"
+
+  # Pronto para usar — está desligado só porque você não pediu na v1.
+  # Troque para 'enabled: true' quando quiser.
+  - id: desativar_modo_trabalho
+    enabled: false
+    phrases:
+      - desativar modo trabalho
+      - desliga o modo trabalho
+      - encerrar modo trabalho
+      - fim do expediente
+    reply: "Ok, encerrando o modo trabalho."
+    require_auth: true
+    actions:
+      - type: xampp
+        op: stop
+        services: [apache, mysql]
+
+  # ------------------------------------------------------- abrir apps e sites
+
+  - id: abrir_youtube
+    phrases: [abrir youtube, abre o youtube, coloca o youtube]
+    reply: "Abrindo o YouTube."
+    actions:
+      - { type: open, target: "https://www.youtube.com" }
+
+  - id: abrir_whatsapp
+    phrases: [abrir whatsapp, abre o whatsapp, abre o zap]
+    reply: "Abrindo o WhatsApp."
+    actions:
+      - { type: open, target: "https://web.whatsapp.com" }
+
+  - id: abrir_spotify
+    phrases: [abrir spotify, abre o spotify, coloca uma musica]
+    reply: "Abrindo o Spotify."
+    actions:
+      - { type: open, target: spotify }
+
+  - id: abrir_github
+    phrases: [abrir github, abre o github]
+    reply: "Abrindo o GitHub."
+    actions:
+      - { type: open, target: "https://github.com" }
+
+  - id: abrir_phpmyadmin
+    phrases: [abrir phpmyadmin, abre o phpmyadmin, abrir o banco de dados]
+    reply: "Abrindo o phpMyAdmin."
+    actions:
+      - { type: open, target: "http://localhost/phpmyadmin" }
+
+  - id: abrir_localhost
+    phrases: [abrir localhost, abre o localhost, abrir o servidor local]
+    reply: "Abrindo o localhost."
+    actions:
+      - { type: open, target: "http://localhost" }
+
+  - id: abrir_pasta_dev
+    phrases: [abrir pasta dev, abre a pasta de projetos, abrir meus projetos]
+    reply: "Abrindo a pasta de projetos."
+    actions:
+      - { type: open, target: "C:/DEV" }
+
+  # -------------------------------------------------------- controle do PC
+
+  - id: volume_mais
+    phrases: [aumentar volume, aumenta o volume, sobe o volume, mais volume]
+    actions:
+      - { type: media, op: volume_up, steps: 5 }
+
+  - id: volume_menos
+    phrases: [diminuir volume, diminui o volume, abaixa o volume, menos volume]
+    actions:
+      - { type: media, op: volume_down, steps: 5 }
+
+  - id: mudo
+    phrases: [mudo, silenciar, tira o som, muta]
+    actions:
+      - { type: media, op: mute }
+
+  - id: play_pause
+    phrases: [pausar, pausa, play, continuar, despausa, toca]
+    actions:
+      - { type: media, op: play_pause }
+
+  - id: proxima_musica
+    phrases: [proxima musica, pula a musica, proxima faixa, pular]
+    actions:
+      - { type: media, op: next }
+
+  - id: musica_anterior
+    phrases: [musica anterior, voltar a musica, faixa anterior]
+    actions:
+      - { type: media, op: previous }
+
+  - id: bloquear_tela
+    phrases: [bloquear a tela, bloqueia o computador, trancar o pc]
+    reply: "Bloqueando."
+    require_auth: true
+    actions:
+      - { type: system, op: lock }
+
+  - id: desligar_pc
+    phrases: [desligar o computador, desliga o pc, desligar a maquina]
+    require_auth: true
+    confirm: "Tem certeza que quer desligar o computador?"
+    reply: "Desligando em quinze segundos. Diga 'Jarvix, cancelar desligamento' para abortar."
+    actions:
+      - { type: system, op: shutdown, delay: 15 }
+
+  - id: reiniciar_pc
+    phrases: [reiniciar o computador, reinicia o pc]
+    require_auth: true
+    confirm: "Tem certeza que quer reiniciar o computador?"
+    reply: "Reiniciando em quinze segundos."
+    actions:
+      - { type: system, op: restart, delay: 15 }
+
+  - id: cancelar_desligamento
+    phrases: [cancelar desligamento, cancela o desligamento, nao desliga, aborta o desligamento]
+    reply: "Desligamento cancelado."
+    actions:
+      - { type: system, op: cancel }
+
+  # --------------------------------------------------------- informação
+
+  - id: que_horas
+    phrases: [que horas sao, me diz a hora, qual e a hora, que horas]
+    actions:
+      - { type: builtin, op: time }
+
+  - id: que_dia
+    phrases: [que dia e hoje, qual a data de hoje, me diz a data, que dia]
+    actions:
+      - { type: builtin, op: date }
+
+  - id: status_xampp
+    phrases: [status do xampp, o xampp esta ligado, como esta o servidor, status do servidor]
+    actions:
+      - { type: builtin, op: xampp_status }
+
+  # ------------------------------------------------- exemplo com .bat próprio
+
+  # Sua ideia original: toda a lógica pesada num .bat, o Python só dispara.
+  #
+  # 'console: true' é necessário aqui porque o script chama o CLI do VS Code,
+  # que não funciona sem um console de verdade — ele sai com sucesso e não abre
+  # janela nenhuma. O custo é um terminal preto piscando por um instante.
+  # A ação nativa 'vscode' não tem esse problema; use o .bat só quando precisar
+  # de lógica que o YAML não expressa.
+  - id: exemplo_batch
+    enabled: false
+    phrases: [rodar meu script, executar o script de exemplo]
+    reply: "Rodando o script."
+    actions:
+      - { type: batch, path: scripts/modo_trabalho.bat, console: true }
