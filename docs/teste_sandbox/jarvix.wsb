@@ -1,0 +1,23 @@
+<Configuration>
+  <!--
+    Windows Sandbox para testar o pacote do Jarvix num Windows LIMPO.
+    Troque C:\JarvixPacote pela pasta onde está o jarvix-offline.zip (gerado com
+    package.ps1 -IncludeModels -Offline -PythonInstaller ...).
+    Rede DESLIGADA de propósito: valida a instalação e o uso 100% offline.
+    Sem GPU virtual: valida o fallback para a CPU.
+  -->
+  <Networking>Disable</Networking>
+  <vGPU>Disable</vGPU>
+  <AudioInput>Enable</AudioInput>
+  <MemoryInMB>8192</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>C:\JarvixPacote</HostFolder>
+      <SandboxFolder>C:\JarvixPacote</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell -ExecutionPolicy Bypass -NoExit -File C:\JarvixPacote\teste_sandbox.ps1</Command>
+  </LogonCommand>
+</Configuration>

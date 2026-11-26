@@ -13,7 +13,12 @@ param(
     [switch]$RemoveAutostart,
     [switch]$SkipModels,
     [switch]$Shortcuts,
-    [string]$Python = ""
+    [string]$Python = "",
+    # Instala sem internet a partir de wheels\ (pacote gerado com package.ps1 -Offline).
+    # Ligado sozinho se a pasta wheels\ existir.
+    [switch]$Offline,
+    # Pula a conferencia do MANIFEST.sha256 (nao recomendado).
+    [switch]$SkipVerify
 )
 
 $ErrorActionPreference = "Stop"
@@ -54,6 +59,40 @@ if ($RemoveAutostart) {
     exit 0
 }
 
+# ------------------------------------------------------------ integridade
+
+$manifestFile = Join-Path $root "MANIFEST.sha256"
+if ((Test-Path $manifestFile) -and -not $SkipVerify) {
+    Write-Step "Conferindo a integridade do pacote"
+    $bad = @()
+    foreach ($line in [System.IO.File]::ReadAllLines($manifestFile)) {
+        if ($line.Trim() -eq "") { continue }
+        $hash, $rel = $line -split "  ", 2
+        $file = Join-Path $root ($rel -replace "/", "\")
+        if (-not (Test-Path -LiteralPath $file)) { $bad += "faltando: $rel"; continue }
+        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLower() -ne $hash) { $bad += "alterado: $rel" }
+    }
+    if ($bad.Count -gt 0) {
+        $bad | Select-Object -First 10 | ForEach-Object { Write-Warn $_ }
+        throw "O pacote esta incompleto ou corrompido ($($bad.Count) arquivo(s)). Baixe/extraia de novo."
+    }
+    Write-Ok "Todos os arquivos conferem com o MANIFEST.sha256."
+}
+
+$wheelDir = Join-Path $root "wheels"
+if (Test-Path $wheelDir) { $Offline = $true }
+
+# Caminhos longos: sem o suporte do Windows (desligado por padrao), nenhum
+# caminho pode passar de 260 caracteres. O PyTorch tem arquivos com ~130
+# caracteres dentro da .venv, entao a pasta do Jarvix tem de ser curta.
+$longPaths = 0
+try { $longPaths = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name LongPathsEnabled -ErrorAction Stop).LongPathsEnabled } catch {}
+$maxRoot = 100
+if ($longPaths -ne 1 -and $root.Length -gt $maxRoot) {
+    throw ("A pasta do Jarvix tem $($root.Length) caracteres ('$root'); sem o suporte a caminhos longos do " +
+           "Windows o limite e $maxRoot. Extraia o pacote numa pasta curta, por exemplo C:\Jarvix, e rode de novo.")
+}
+
 # ------------------------------------------------------------------ python
 
 Write-Step "Procurando o Python"
@@ -74,7 +113,19 @@ if ($null -eq $pyExe) {
     if ($cmd -and $cmd.Source -notlike "*WindowsApps*") { $pyExe = $cmd.Source }
 }
 if ($null -eq $pyExe) {
-    throw "Python nao encontrado. Instale com: winget install Python.Python.3.11"
+    # Pacote com o instalador oficial do Python: instala so para este usuario
+    # (sem administrador), sem mexer no PATH do sistema.
+    $bundled = Get-ChildItem (Join-Path $root "installers") -Filter "python-3.11*-amd64.exe" -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($bundled) {
+        Write-Warn "Python nao encontrado; instalando o $($bundled.Name) que veio no pacote (so para este usuario)..."
+        $proc = Start-Process $bundled.FullName -ArgumentList "/quiet InstallAllUsers=0 PrependPath=0 Include_launcher=0 Include_test=0" -Wait -PassThru
+        if ($proc.ExitCode -ne 0) { throw "O instalador do Python falhou (codigo $($proc.ExitCode))." }
+        $pyExe = Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\python.exe"
+    }
+}
+if ($null -eq $pyExe -or -not (Test-Path $pyExe)) {
+    throw "Python nao encontrado. Instale com: winget install Python.Python.3.11 (ou use um pacote com installers\)."
 }
 
 $version = & $pyExe -c "import sys; print('%d.%d' % sys.version_info[:2])"
@@ -115,8 +166,16 @@ if ($venvOk) {
     Write-Ok ".venv criada."
 }
 
+# Offline: nada vem da internet, tudo de wheels\ (--no-index).
+$pipSource = @()
+if ($Offline) {
+    if (-not (Test-Path $wheelDir)) { throw "-Offline pedido, mas a pasta wheels\ nao existe neste pacote." }
+    $pipSource = @("--no-index", "--find-links", $wheelDir)
+    Write-Ok "Instalacao offline: dependencias de $wheelDir"
+}
+
 Write-Step "Atualizando o pip"
-& $venvPy -m pip install --upgrade pip setuptools wheel --quiet
+& $venvPy -m pip install --upgrade pip setuptools wheel --quiet @pipSource
 Assert-LastExit "Atualizacao do pip"
 Write-Ok "pip atualizado."
 
@@ -125,12 +184,27 @@ Write-Ok "pip atualizado."
 Write-Step "Instalando o PyTorch (versao CPU)"
 Write-Host "  A GPU desta maquina e AMD (sem CUDA). Usar o indice CPU evita" -ForegroundColor DarkGray
 Write-Host "  baixar ~2.5 GB de pacotes NVIDIA que nunca seriam usados." -ForegroundColor DarkGray
-& $venvPy -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+if ($Offline) {
+    $torchPins = @()
+    if (Test-Path (Join-Path $root "requirements.lock")) {
+        $torchPins = Get-Content (Join-Path $root "requirements.lock") | Where-Object { $_ -match "^(torch|torchaudio)==" }
+    }
+    if ($torchPins.Count -eq 0) { $torchPins = @("torch", "torchaudio") }
+    & $venvPy -m pip install @torchPins @pipSource
+} else {
+    & $venvPy -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+}
 Assert-LastExit "Instalacao do PyTorch"
 Write-Ok "PyTorch instalado."
 
 Write-Step "Instalando as demais dependencias"
-& $venvPy -m pip install -r (Join-Path $root "requirements.txt")
+$lockFile = Join-Path $root "requirements.lock"
+if (Test-Path $lockFile) {
+    # Pacote gerado pelo package.ps1: as versoes exatas que foram testadas.
+    & $venvPy -m pip install -r $lockFile @pipSource
+} else {
+    & $venvPy -m pip install -r (Join-Path $root "requirements.txt") @pipSource
+}
 Assert-LastExit "Instalacao das dependencias"
 Write-Ok "Dependencias instaladas."
 
@@ -145,9 +219,33 @@ if ($SkipModels) {
     Write-Warn "Modelos nao baixados (-SkipModels). O primeiro comando vai demorar."
 } else {
     Write-Step "Baixando os modelos (~700 MB, so na primeira vez)"
-    & $venvPy (Join-Path $root "tools\warmup.py")
-    Assert-LastExit "Download dos modelos"
+    if ($Offline) {
+        # Sem internet: so confere se os modelos que vieram no pacote bastam.
+        & $venvPy (Join-Path $root "tools\warmup.py") --verificar
+    } else {
+        & $venvPy (Join-Path $root "tools\warmup.py")
+    }
+    Assert-LastExit "Preparacao dos modelos"
     Write-Ok "Modelos prontos."
+}
+
+# ------------------------------------------------------ hardware (voz/GPU)
+
+# O reconhecimento nativo (whisper.cpp) vem pronto em jarvix\bin\whispercpp:
+# nada de CMake, Visual Studio, Vulkan SDK ou CUDA nesta maquina. A GPU so e
+# usada se o driver tiver Vulkan e ela for medida mais rapida que a CPU;
+# senao fica a CPU, sem configuracao manual.
+Write-Step "Verificando o hardware do reconhecimento de voz"
+if (-not (Test-Path (Join-Path $root "jarvix\bin\whispercpp\jarvix_whisper.dll"))) {
+    Write-Warn "jarvix\bin\whispercpp nao veio no pacote: o reconhecimento de voz NAO vai funcionar."
+    Write-Warn "Use um pacote gerado pelo package.ps1 (ou rode native\build_whisper.ps1 no desenvolvimento)."
+} else {
+    & $venvPy (Join-Path $root "tools\hardware_check.py")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn "Nao consegui verificar o hardware; o Jarvix decide sozinho ao iniciar."
+    } else {
+        Write-Ok "Hardware verificado (o resultado da medicao fica guardado em models\whispercpp)."
+    }
 }
 
 # --------------------------------------------------------------- autostart
@@ -180,7 +278,7 @@ Write-Host @"
 
 Proximos passos:
 
-  1. Escolher o microfone:
+  1. Conferir o microfone (o Jarvix usa o padrao do Windows):
        .venv\Scripts\python tools\list_devices.py
 
   2. Escolher a voz:
