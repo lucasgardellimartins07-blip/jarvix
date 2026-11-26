@@ -102,18 +102,23 @@ def main() -> int:
     section("Palavra de ativação (sem áudio)")
     from jarvix.wakeword import WakeWordDetector
 
-    detector = WakeWordDetector(settings.wake)
+    detector = WakeWordDetector.from_settings(settings)
+    word = settings.activation.word
     for text, expected in [
-        ("Jarvix", True),
-        ("jarvis", True),
-        ("Jarvix, ativar modo trabalho", True),
+        (word, True),
+        (word.lower(), True),
+        (f"{word}, ativar modo trabalho", True),
+        (f"Ei {word}, que horas são?", True),
         ("boa tarde, tudo bem?", False),
         ("preciso comprar pão na padaria", False),
+        # O nome do software não acorda, a menos que esteja em activation.aliases.
+        (f"{settings.assistant.name}, ativar modo trabalho",
+         settings.assistant.name.lower() in [word.lower(), *[a.lower() for a in settings.activation.aliases]]),
     ]:
         got = detector.detect(text) is not None
         check(f"{text!r} -> {'ativa' if expected else 'ignora'}", got == expected)
 
-    inline = detector.detect("Jarvix ativar modo trabalho")
+    inline = detector.detect(f"{word} ativar modo trabalho")
     check(
         "extrai o comando dito na mesma frase",
         inline is not None and inline.remainder == "ativar modo trabalho",
@@ -130,9 +135,16 @@ def main() -> int:
         ("ativa o modo trabalho", "modo_trabalho"),
         ("que horas sao", "que_horas"),
         ("abre o youtube", "abrir_youtube"),
+        ("abre o mercado livre", "abrir_site"),
+        ("pesquisa receita de bolo", "pesquisar"),
+        ("vai chover amanha em curitiba", "chuva_amanha"),
+        ("previsao do tempo em campinas", "tempo_hoje"),
+        ("quantos graus esta fazendo", "temperatura_agora"),
         ("aumenta o volume", "volume_mais"),
         ("banana com chocolate azul", None),
     ]:
+        if expected and expected not in {c.id for c in commands}:
+            continue  # comando desligado nesta instalação (ex.: modo_trabalho na distribuição)
         match = matcher.match(text)
         got = match.command.id if match else None
         check(f"{text!r} -> {expected}", got == expected, f"veio {got}")
@@ -153,7 +165,7 @@ def main() -> int:
 
     # ------------------------------------------------ fala -> Whisper
     section("Reconhecimento ponta a ponta (voz do Windows -> Whisper)")
-    spoken = "Jarvix, ativar modo trabalho."
+    spoken = f"{settings.activation.word}, que horas são?"
     audio = None
     try:
         audio = synthesize_wav(spoken)
@@ -182,9 +194,9 @@ def main() -> int:
         )
 
     if audio is not None:
-        from jarvix.stt import Transcriber
+        from jarvix.stt import create_transcriber
 
-        transcriber = Transcriber(settings.stt.command_model, settings.stt)
+        transcriber = create_transcriber(settings.stt.command_model, settings.stt)
         text = transcriber.transcribe(audio)
         check("o Whisper transcreveu algo", bool(text), repr(text))
 
@@ -194,7 +206,7 @@ def main() -> int:
 
         if match and match.remainder:
             intent = matcher.match(match.remainder)
-            check("chegou no comando certo", intent is not None and intent.command.id == "modo_trabalho",
+            check("chegou no comando certo", intent is not None and intent.command.id == "que_horas",
                   f"'{intent.command.id}' ({intent.score:.0f})" if intent else f"não casou: {match.remainder!r}")
 
     # ----------------------------------------------------- voz (ECAPA)
@@ -216,14 +228,12 @@ def main() -> int:
     # ----------------------------------------------------- microfone
     section("Microfone")
     try:
-        from jarvix.audio import default_input_device, list_input_devices, resolve_input_device
+        from jarvix.audio import list_input_devices, resolve_input_device
 
         devices = list_input_devices()
         check("existe pelo menos um microfone", bool(devices), f"{len(devices)} encontrado(s)")
 
-        chosen = resolve_input_device(settings.audio.input_device)
-        if chosen is None:
-            chosen = default_input_device()
+        chosen = resolve_input_device()
         entry = next((d for d in devices if d[0] == chosen), None)
         if entry:
             print(f"         será usado: [{entry[0]}] {entry[1]} ({entry[3]})")
@@ -231,7 +241,7 @@ def main() -> int:
             print(f"         será usado: [{chosen}] (nome não identificado)")
         print("         confira a captação com: python tools/mic_test.py")
     except Exception as exc:  # noqa: BLE001
-        check("microfone configurado é resolvível", False, str(exc))
+        check("microfone padrão do Windows é utilizável", False, str(exc))
 
     # ------------------------------------------------------------ fim
     print("\n" + "=" * 62)
@@ -240,7 +250,7 @@ def main() -> int:
         for item in failures:
             print(f"  - {item}")
         return 1
-    print("Tudo certo. Rode 'jarvix_debug.bat' e diga 'Jarvix'.")
+    print(f"Tudo certo. Abra o Jarvix e diga '{settings.activation.word}'.")
     return 0
 
 

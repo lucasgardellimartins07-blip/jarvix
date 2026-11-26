@@ -14,7 +14,7 @@ import threading
 import pystray
 
 from .assistant import Assistant
-from .config import LOGS_DIR
+from .config import LOGS_DIR, app_version
 from .icon import CARREGANDO as _LOADING
 from .icon import ERRO as _ERROR
 from .icon import OUVINDO as _LISTENING
@@ -33,7 +33,7 @@ class Tray:
             _make_icon(_LOADING),
             "Jarvix — carregando...",
             menu=pystray.Menu(
-                pystray.MenuItem("Jarvix", None, enabled=False),
+                pystray.MenuItem(f"Jarvix {app_version()}", None, enabled=False),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem(
                     "Pausar escuta",
@@ -41,6 +41,7 @@ class Tray:
                     checked=lambda _: self.assistant.paused,
                 ),
                 pystray.MenuItem("Recarregar comandos", self._reload),
+                pystray.MenuItem("Configurar...", self._configure),
                 pystray.MenuItem("Abrir log", self._open_log),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("Sair", self._quit),
@@ -71,6 +72,13 @@ class Tray:
         else:
             self.icon.notify("Ainda não há log.", "Jarvix")
 
+    def _configure(self) -> None:
+        """Abre o assistente de configuração numa janela própria."""
+        from .setup_wizard import launch_in_console
+
+        if not launch_in_console():
+            self.icon.notify("Não consegui abrir a configuração; veja o log.", "Jarvix")
+
     def _quit(self) -> None:
         self.assistant.stop()
         self.icon.stop()
@@ -87,6 +95,10 @@ class Tray:
     # -- execução ------------------------------------------------------
 
     def run(self) -> None:
+        from .single_instance import watch_stop_request
+
+        # "Encerrar o assistente" no assistente de configuração (ou o instalador).
+        watch_stop_request(self._quit)
         worker = threading.Thread(target=self._worker, name="jarvix-assistant", daemon=True)
         worker.start()
         self.icon.run()
@@ -102,7 +114,7 @@ class Tray:
             # carregaram e ele já está ouvindo.
             with contextlib.suppress(Exception):
                 self.icon.notify(
-                    f"Pronto. Diga '{self.assistant.settings.wake.word}'.", "Jarvix"
+                    f"Pronto. Diga '{self.assistant.settings.activation.word}'.", "Jarvix"
                 )
             self.assistant.run()
         except Exception as exc:  # noqa: BLE001

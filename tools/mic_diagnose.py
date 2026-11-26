@@ -21,7 +21,6 @@ import sounddevice as sd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jarvix.audio import list_input_devices  # noqa: E402
-from jarvix.config import load_settings  # noqa: E402
 
 
 def gravar(device: int, sample_rate: int, channels: int, seconds: float) -> np.ndarray | None:
@@ -52,8 +51,7 @@ def main() -> int:
     parser.add_argument("--name", default=None, help="Filtro pelo nome do microfone.")
     args = parser.parse_args()
 
-    settings = load_settings()
-    alvo = (args.name or str(settings.audio.input_device or "")).strip().lower()
+    alvo = (args.name or "").strip().lower()
 
     dispositivos = [d for d in list_input_devices() if not alvo or alvo in d[1].lower()]
     if not dispositivos:

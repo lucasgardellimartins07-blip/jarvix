@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from unidecode import unidecode
+from .textfold import ascii_fold
 
 _NON_ALNUM = re.compile(r"[^a-z0-9\s]")
 _SPACES = re.compile(r"\s+")
@@ -20,7 +20,7 @@ def normalize(text: str) -> str:
     """Minúsculas, sem acentos, sem pontuação, espaços colapsados."""
     if not text:
         return ""
-    lowered = unidecode(text).lower()
+    lowered = ascii_fold(text).lower()
     return _SPACES.sub(" ", _NON_ALNUM.sub(" ", lowered)).strip()
 
 

@@ -11,8 +11,9 @@ from .sapi import SapiTTS
 
 log = logging.getLogger(__name__)
 
-# Depois de tantas falhas seguidas, para de tentar o edge-tts nesta sessão.
-# Sem isso, ficar offline custaria vários segundos de timeout em cada resposta.
+# Depois de tantas falhas seguidas, para de tentar o motor principal nesta
+# sessão. Sem isso, um edge-tts sem internet custaria vários segundos de
+# timeout em cada resposta.
 _MAX_PRIMARY_FAILURES = 3
 
 
@@ -57,8 +58,23 @@ class FallbackTTS:
 
 
 def create(settings: TtsSettings) -> TextToSpeech:
+    """Motor de voz conforme tts.engine.
+
+    piper -> Piper com SAPI de reserva (os dois offline);
+    sapi  -> só SAPI;
+    edge  -> edge-tts (ONLINE) com SAPI de reserva. O edge nunca é reserva de
+             nenhum outro motor: no modo offline ele simplesmente não é usado.
+    """
     if settings.engine == "sapi":
         return SapiTTS(settings)
+    if settings.engine == "piper":
+        from .piper import PiperTTS
+
+        try:
+            return FallbackTTS(PiperTTS(settings), SapiTTS(settings))
+        except Exception as exc:  # noqa: BLE001 - sem a voz, segue offline com o SAPI
+            log.error("Não consegui carregar o Piper, usando o SAPI: %s", exc)
+            return SapiTTS(settings)
     return FallbackTTS(EdgeTTS(settings), SapiTTS(settings))
 
 

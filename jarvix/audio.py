@@ -1,5 +1,8 @@
 """Captura do microfone e sons curtos de feedback.
 
+O Jarvix sempre ouve o microfone padrão do Windows, e acompanha a troca: se o
+padrão mudar com ele rodando, o stream é reaberto no novo.
+
 O stream fica aberto o tempo todo e entrega blocos de 32 ms (512 amostras a
 16 kHz — o tamanho que o Silero VAD exige). Enquanto o assistente fala, o
 microfone é silenciado para ele não escutar a própria voz.
@@ -11,6 +14,7 @@ import contextlib
 import logging
 import queue
 import threading
+import time
 from collections.abc import Iterator
 
 import numpy as np
@@ -23,7 +27,11 @@ class AudioError(Exception):
     """Falha ao abrir ou ler o microfone."""
 
 
-# Ordem de preferência quando o microfone é escolhido pelo nome.
+# De quanto em quanto tempo conferir se o microfone padrão do Windows mudou.
+_DEFAULT_CHECK_INTERVAL_S = 2.0
+
+
+# Ordem de preferência quando uma ferramenta escolhe o microfone pelo nome.
 #
 # O WASAPI tem latência muito menor (~3 ms contra ~90 ms do MME), mas em modo
 # compartilhado ele fica preso na taxa nativa da placa — quase sempre 44.1 ou
@@ -59,6 +67,45 @@ _ENVELOPE_DECAY = 0.97
 # aproxima a boca do microfone.
 _GAIN_UP = 0.40
 _GAIN_DOWN = 0.50
+
+
+class AutoGain:
+    """Ganho de entrada do microfone, bloco a bloco (o mesmo do assistente).
+
+    Fica separado do Microphone para o benchmark e o tools/capture_check.py
+    aplicarem exatamente o mesmo ganho em gravações brutas.
+    gain = "auto" adapta; um número fixa o multiplicador (mínimo 1.0).
+    """
+
+    def __init__(self, gain: float | str = "auto", max_gain: float = _MAX_GAIN,
+                 min_peak: float = _MIN_PEAK_TO_ADAPT) -> None:
+        # max_gain e min_peak só mudam no tools/capture_check.py, para comparar
+        # alternativas nas gravações reais; o assistente usa os padrões.
+        self.auto = str(gain).lower() == "auto"
+        self._fixed = 1.0 if self.auto else max(1.0, float(gain))
+        self.value = self._fixed
+        self._envelope = 0.0
+        self.max_gain = float(max_gain)
+        self.min_peak = float(min_peak)
+
+    def reset(self) -> None:
+        """Esquece o que aprendeu (ex.: trocou de microfone)."""
+        self._envelope = 0.0
+        self.value = self._fixed
+
+    def process(self, block: np.ndarray) -> np.ndarray:
+        """Aplica o ganho, ajustando-o quando há sinal de verdade. Devolve cópia."""
+        if self.auto:
+            peak = float(np.max(np.abs(block))) if block.size else 0.0
+            self._envelope = max(peak, self._envelope * _ENVELOPE_DECAY)
+            if self._envelope > self.min_peak:
+                desired = min(self.max_gain, _TARGET_PEAK / self._envelope)
+                step = _GAIN_UP if desired > self.value else _GAIN_DOWN
+                self.value += (desired - self.value) * step
+                self.value = float(np.clip(self.value, 1.0, self.max_gain))
+        if self.value <= 1.0:
+            return np.array(block, dtype=np.float32, copy=True)
+        return np.clip(block * self.value, -1.0, 1.0).astype(np.float32)
 
 
 def normalize_peak(audio: np.ndarray, target: float = 0.7, max_gain: float = 20.0) -> np.ndarray:
@@ -110,18 +157,16 @@ def default_input_device() -> int | None:
 
 
 def resolve_input_device(
-    spec: int | str | None, sample_rate: int = 16000, channels: int = 1
-) -> int | None:
-    """Converte o `audio.input_device` do settings.yaml num índice de verdade.
+    spec: int | str | None = None, sample_rate: int = 16000, channels: int = 1
+) -> int:
+    """Converte a escolha de microfone num índice de verdade.
 
-    Aceita um número, um pedaço do nome do microfone, ou None (padrão do
-    Windows). O nome é o mais confiável: os índices mudam de posição toda vez
-    que você pluga ou desconecta um dispositivo de áudio.
+    None é o padrão do Windows, o único que o assistente usa. Número ou pedaço
+    do nome existem para as ferramentas de diagnóstico testarem outro microfone.
 
-    Um mesmo microfone aparece várias vezes na lista, uma por driver de áudio.
-    Entre eles, este método escolhe o primeiro que realmente aceite gravar em
-    mono na taxa pedida — em vez de confiar na ordem e falhar só na hora de
-    abrir o stream.
+    Pelo nome, um mesmo microfone aparece várias vezes na lista, uma por driver
+    de áudio. Entre eles, este método escolhe o primeiro que realmente aceite
+    gravar na taxa pedida — em vez de falhar só na hora de abrir o stream.
     """
     devices = list_input_devices()
     if not devices:
@@ -141,19 +186,27 @@ def resolve_input_device(
 
     if spec is None or spec == "":
         default = default_input_device()
-        if default is not None and _can_capture(default, sample_rate, channels):
-            return default
-        log.warning("O microfone padrão do Windows não serve a %d Hz; procurando outro.", sample_rate)
-        candidates = devices
-    else:
-        needle = str(spec).strip().lower()
-        candidates = [d for d in devices if needle in d[1].lower()]
-        if not candidates:
-            available = "\n".join(f"  [{i}] {n}  ({a})" for i, n, _, a in devices)
+        if default is None:
             raise AudioError(
-                f"Nenhum microfone com '{spec}' no nome. Disponíveis:\n{available}\n"
-                "Ajuste 'audio.input_device' no config/settings.yaml."
+                "O Windows não tem microfone padrão. Defina um em "
+                "Configurações > Som > Entrada."
             )
+        # Sem plano B de propósito: ouvir outro microfone em silêncio seria
+        # pior do que avisar que o padrão não funciona.
+        if not _can_capture(default, sample_rate, channels):
+            raise AudioError(
+                f"O microfone padrão do Windows não aceita gravar {channels} canal(is) "
+                f"a {sample_rate} Hz. Confira 'audio.input_channel' no "
+                "config/settings.yaml e o formato do microfone em "
+                "Configurações > Som > Entrada > Propriedades do dispositivo."
+            )
+        return default
+
+    needle = str(spec).strip().lower()
+    candidates = [d for d in devices if needle in d[1].lower()]
+    if not candidates:
+        available = "\n".join(f"  [{i}] {n}  ({a})" for i, n, _, a in devices)
+        raise AudioError(f"Nenhum microfone com '{spec}' no nome. Disponíveis:\n{available}")
 
     for index, name, _, api in sorted(candidates, key=lambda d: _HOSTAPI_PRIORITY.get(d[3], 9)):
         if _can_capture(index, sample_rate, channels):
@@ -168,39 +221,84 @@ def resolve_input_device(
     )
 
 
+def _reload_portaudio() -> None:
+    """Faz o PortAudio reler a lista de dispositivos e o padrão do Windows.
+
+    Ele só lê isso ao inicializar, e o sounddevice não tem API pública para
+    repetir. Derruba qualquer stream aberto, então só chame com o microfone
+    fechado e na thread que também toca o bipe.
+    """
+    sd.stop()
+    sd._terminate()  # noqa: SLF001
+    sd._initialize()  # noqa: SLF001
+
+
+def _create_default_mic_probe():  # noqa: ANN202
+    """Sem a sonda o Jarvix ainda funciona, mas só reabre se o stream morrer."""
+    try:
+        from .win_audio import DefaultMicProbe
+
+        return DefaultMicProbe()
+    except Exception as exc:  # noqa: BLE001 - comtypes ausente, COM indisponível...
+        log.warning("Não vou perceber trocas do microfone padrão do Windows: %s", exc)
+        return None
+
+
 class Microphone:
-    """Stream contínuo do microfone com fila de blocos e mute."""
+    """Stream contínuo do microfone padrão do Windows, com fila de blocos e mute."""
 
     def __init__(
         self,
-        device: int | str | None = None,
         sample_rate: int = 16000,
         block_size: int = 512,
         max_queued_blocks: int = 250,
         input_channel: int = 0,
         gain: float | str = "auto",
+        max_gain: float = _MAX_GAIN,
     ) -> None:
-        self.device = resolve_input_device(device, sample_rate, input_channel + 1)
+        # Só para falhar cedo, antes de carregar os modelos: start() resolve de novo.
+        self.device = resolve_input_device(None, sample_rate, input_channel + 1)
         self.sample_rate = sample_rate
         self.block_size = block_size
         # Abre canais suficientes para alcançar o que interessa e lê só ele.
         self.input_channel = max(0, input_channel)
         self.channels = self.input_channel + 1
 
-        self.auto_gain = str(gain).lower() == "auto"
-        self._gain = 1.0 if self.auto_gain else max(1.0, float(gain))
-        self._envelope = 0.0
+        self._agc = AutoGain(gain, max_gain=max_gain)
+        self.auto_gain = self._agc.auto
         self._queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=max_queued_blocks)
         self._muted = threading.Event()
         self._stream: sd.InputStream | None = None
         self._dropped = 0
+        self._running = False
+        self._probe = None
+        self._default_id: str | None = None
+        self._next_check = 0.0
+        self._reopen_failing = False
 
     # -- ciclo de vida -------------------------------------------------
 
     def start(self) -> None:
-        if self._stream is not None:
+        """Abre o microfone. Chame na mesma thread que vai consumir blocks()."""
+        if self._running:
             return
+        self._probe = _create_default_mic_probe()
+        self._default_id = self._read_default_id()
+        self._next_check = time.monotonic() + _DEFAULT_CHECK_INTERVAL_S
+        self._open_stream()
+        self._running = True
+
+    def stop(self) -> None:
+        self._running = False
+        self._close_stream()
+        if self._dropped:
+            log.warning("%d blocos de áudio descartados (fila cheia).", self._dropped)
+
+    def _open_stream(self) -> None:
         try:
+            # O padrão pode ter mudado desde a última leitura do PortAudio.
+            _reload_portaudio()
+            self.device = resolve_input_device(None, self.sample_rate, self.channels)
             self._stream = sd.InputStream(
                 device=self.device,
                 channels=self.channels,
@@ -210,24 +308,53 @@ class Microphone:
                 callback=self._callback,
             )
             self._stream.start()
+        except AudioError:
+            raise
         except Exception as exc:
-            name = self.device if self.device is not None else "padrão do Windows"
-            raise AudioError(
-                f"Não consegui abrir o microfone ({name}): {exc}\n"
-                "Rode 'python tools/list_devices.py' e ajuste 'audio.input_device' no settings.yaml."
-            ) from exc
+            self._close_stream()
+            raise AudioError(f"Não consegui abrir o microfone padrão do Windows: {exc}") from exc
 
-        info = sd.query_devices(self.device if self.device is not None else sd.default.device[0])
+        info = sd.query_devices(self.device)
         log.info("Microfone: %s (%d Hz)", info["name"], self.sample_rate)
 
-    def stop(self) -> None:
+    def _close_stream(self) -> None:
         if self._stream is not None:
             with contextlib.suppress(Exception):
                 self._stream.stop()
                 self._stream.close()
             self._stream = None
-        if self._dropped:
-            log.warning("%d blocos de áudio descartados (fila cheia).", self._dropped)
+
+    def _read_default_id(self) -> str | None:
+        return self._probe.current_id() if self._probe else None
+
+    def _follow_system_default(self) -> None:
+        """Reabre o stream se o padrão do Windows mudou ou se o stream morreu."""
+        now = time.monotonic()
+        if now < self._next_check:
+            return
+        self._next_check = now + _DEFAULT_CHECK_INTERVAL_S
+
+        current = self._read_default_id()
+        alive = self._stream is not None and self._stream.active
+        if alive and current == self._default_id:
+            return
+
+        self._close_stream()
+        try:
+            self._open_stream()
+        except AudioError as exc:
+            # Segue tentando: o microfone pode voltar a qualquer momento.
+            # Avisa uma vez só para não encher o log a cada 2 segundos.
+            if not self._reopen_failing:
+                log.warning("Fiquei sem microfone, tentando de novo: %s", exc)
+            self._reopen_failing = True
+            return
+
+        self._reopen_failing = False
+        self._default_id = current
+        # O ganho aprendido era do microfone anterior.
+        self.drain()
+        self._agc.reset()
 
     def _callback(self, indata, frames, time_info, status) -> None:  # noqa: ANN001
         if status:
@@ -235,27 +362,23 @@ class Microphone:
         if self._muted.is_set():
             return
         try:
-            self._queue.put_nowait(self._amplify(indata[:, self.input_channel]))
+            self._queue.put_nowait(self._agc.process(indata[:, self.input_channel]))
         except queue.Full:
             self._dropped += 1
 
-    def _amplify(self, block: np.ndarray) -> np.ndarray:
-        """Aplica o ganho de entrada, ajustando-o quando há sinal de verdade."""
-        if self.auto_gain:
-            peak = float(np.max(np.abs(block)))
-            self._envelope = max(peak, self._envelope * _ENVELOPE_DECAY)
-            if self._envelope > _MIN_PEAK_TO_ADAPT:
-                desired = min(_MAX_GAIN, _TARGET_PEAK / self._envelope)
-                step = _GAIN_UP if desired > self._gain else _GAIN_DOWN
-                self._gain += (desired - self._gain) * step
-                self._gain = float(np.clip(self._gain, 1.0, _MAX_GAIN))
-        if self._gain <= 1.0:
-            return block.copy()
-        return np.clip(block * self._gain, -1.0, 1.0).astype(np.float32)
-
     @property
     def gain(self) -> float:
-        return self._gain
+        return self._agc.value
+
+    @property
+    def pending_blocks(self) -> int:
+        """Blocos capturados que ainda não foram lidos (atraso do laço principal)."""
+        return self._queue.qsize()
+
+    @property
+    def dropped(self) -> int:
+        """Blocos descartados por fila cheia desde o start() (áudio perdido)."""
+        return self._dropped
 
     # -- mute ----------------------------------------------------------
 
@@ -281,8 +404,14 @@ class Microphone:
 
     def blocks(self, timeout: float = 0.2) -> Iterator[np.ndarray | None]:
         """Gera blocos de áudio. Devolve None a cada `timeout` sem áudio novo,
-        para o laço principal conseguir checar timeouts."""
-        while self._stream is not None:
+        para o laço principal conseguir checar timeouts.
+
+        A troca de microfone acontece aqui, entre um bloco e outro, porque esta
+        é a mesma thread que toca o bipe: assim nada usa o PortAudio no meio da
+        reinicialização, e não há troca enquanto o assistente fala.
+        """
+        while self._running:
+            self._follow_system_default()
             try:
                 yield self._queue.get(timeout=timeout)
             except queue.Empty:

@@ -3,23 +3,11 @@
 # crie um config/settings.local.yaml com as mesmas chaves (ele tem prioridade).
 
 audio:
-  # Microfone. Pode ser:
-  #   null  -> segue o padrão do Windows. É a opção PORTÁTIL: ao plugar o
-  #            headset em qualquer PC, o Windows o torna padrão e o Jarvix
-  #            o encontra sozinho.
-  #   nome  -> um pedaço do nome do dispositivo. Fixa um microfone
-  #            específico, útil quando há vários plugados ao mesmo tempo.
-  #            Atenção: "High Definition Audio Device" é o nome da PLACA de
-  #            som desta máquina, não do headset — em outro PC ele muda.
-  #   número-> o índice do dispositivo. O menos confiável: os índices mudam
-  #            toda vez que você pluga ou desconecta algo.
+  # O microfone é sempre o padrão do Windows (Configurações > Som > Entrada).
+  # Se você trocar o padrão com o Jarvix rodando, ele muda junto em até 2 s.
   #
-  # Em qualquer caso o Jarvix testa os drivers e fica com o primeiro que
-  # aceite gravar em 16 kHz mono (o WASAPI recusa, e ele pula sozinho).
-  #
-  # Veja as opções com:      python tools/list_devices.py
-  # Confira a captação com:  python tools/mic_test.py
-  input_device: null
+  # Veja qual é o padrão com:  python tools/list_devices.py
+  # Confira a captação com:    python tools/mic_test.py
 
   # Qual canal da entrada carrega o microfone. Mic de headset ligado numa
   # entrada estéreo às vezes manda sinal só no canal 1, e o canal 0 fica mudo.
@@ -51,71 +39,130 @@ audio:
   # Áudio guardado ANTES do gatilho, para não perder a primeira sílaba.
   pre_roll_ms: 320
 
+  # Quando a fala passa de max_speech_ms, onde cortar. 0 = exatamente no
+  # limite (pode partir uma palavra ao meio). Um valor como 3000 procura a
+  # pausa mais longa nos últimos 3 s e corta nela; o resto segue para o
+  # próximo trecho, sem perder nem repetir áudio. Ligado no perfil "ditado".
+  cut_search_ms: 0
+
 stt:
-  # Modelo que fica sempre ouvindo para achar a palavra "Jarvix".
-  # O "tiny" foi testado e não serve: ele ouvia "Já é isso?" e "Alexa" no
-  # lugar de "Jarvix". Quando este é igual ao command_model, o Jarvix carrega
-  # um modelo só e reaproveita — não custa memória a mais.
+  # Perfil de desempenho. O Jarvix olha o hardware e escolhe motor, modelo,
+  # quantização e beam para comandos e para o ditado:
+  #   auto          GPU (Vulkan/CUDA) se ela couber na VRAM e for MEDIDA mais
+  #                 rápida que a CPU; senão CPU (econômico em PC fraco)
+  #   economico     PCs antigos ou com pouca memória
+  #   equilibrado   recomendado (o que o "auto" usa quando pode)
+  #   alta_precisao modelos maiores no ditado
+  #   manual        usa exatamente os valores abaixo
+  # Valores de cada perfil e as medições: jarvix/performance.py e README.
+  # Veja o que ele escolheu nesta máquina: .venv\Scripts\python tools\hardware_check.py
+  performance: auto
+
+  # Motor de reconhecimento: whisper.cpp nativo (jarvix\bin\whispercpp),
+  # CPU ou GPU. Os modelos ficam em models\whispercpp (tools\warmup.py).
+  backend: whispercpp
+
+  # auto | cpu | gpu | vulkan | cuda. "auto" só usa a GPU depois de medir que
+  # ela é mais rápida que a CPU (resultado guardado em
+  # models\whispercpp\calibracao.json). Qualquer falha de GPU (driver, VRAM,
+  # erro durante a transcrição) volta para a CPU e fica registrada no log.
+  device: auto
+  # Qual GPU (0 = a primeira que o Vulkan lista); -1 = escolhe sozinho.
+  gpu_device: -1
+
+  # --- valores do perfil "manual" (os outros perfis sobrepõem estes) ---
+  # Ativação e comando com o MESMO modelo: um só carregado, uma transcrição.
   wake_model: small
-
-  # Modelo que entende o comando (só roda depois de acordar).
-  # tiny < base < small < medium. Se achar lento, troque para "base".
   command_model: small
-
-  # int8 é o mais rápido em CPU. Use "float32" só se notar muito erro.
-  compute_type: int8
-  language: pt
+  # Quantização do arquivo ggml: "" (f16), q8_0, q5_0, q4_0...
+  quant: q8_0
   beam_size: 1
+  language: pt
 
-  # Palavras que o Whisper não conhece. Esta linha é o que faz "Jarvix" ser
-  # reconhecido: sem ela o modelo escreve "Jervix", "Jarvik", "Jardim X".
-  # Coloque outros nomes próprios seus aqui, separados por espaço.
-  hotwords: Jarvix
+  # Threads de CPU. 0 = automático (threads lógicas, até 12).
+  cpu_threads: 0
+
+  # Contexto do encoder. 0 = janela inteira (30 s). -1 (proporcional à fala)
+  # é mais rápido na CPU, mas no conjunto dev derrubou os comandos certos de
+  # 78 para 70 em 89 e multiplicou os comandos errados: não use.
+  audio_ctx: 0
+  flash_attn: true
+
+  # Nomes próprios seus que o Whisper não conhece, separados por espaço
+  # (vão para o prompt dele). A palavra de ativação já entra sozinha.
+  hotwords:
 
   # Confiança mínima para aceitar um trecho (0 = perfeito, mais negativo = pior).
   # Perto de zero descarta fala boa: frases curtas em português ficam
   # normalmente entre -1.0 e -1.5. Só suba se ele inventar texto no silêncio.
   min_avg_logprob: -2.0
 
+  # Perda silenciosa de texto: o Whisper às vezes descarta a janela inteira
+  # como "sem fala" num trecho em que o VAD achou fala (medido: 28 s de ditado
+  # sumiram; no conjunto dev, ditados longos ditos ao assistente perderam
+  # dezenas de palavras). Trecho com pelo menos empty_retry_min_s que volta
+  # vazio (ou com menos de 0,3 palavra/s) gera aviso no log e é retranscrito
+  # uma vez com empty_retry_lead_ms de silêncio antes. Os filtros de silêncio,
+  # confiança e frase-fantasma continuam valendo. 0 = sem retentativa.
+  empty_retry_min_s: 5.0
+  empty_retry_lead_ms: 500
+
+# Nome do software (bandeja, janelas, logs). Não é a palavra de ativação.
+assistant:
+  name: "Jarvix"
+
+# Palavra que acorda o assistente. Troque à vontade, sem mexer no código:
+#   "Atlas, abra o navegador"            (comando na mesma frase)
+#   "Atlas." -> "Pois não?" -> "Abra o navegador"   (duas etapas)
+# Antes de adotar uma palavra nova, meça com:
+#   .venv\Scripts\python tools\calibrate_wake.py --palavra Atlas
+activation:
+  word: "Atlas"
+
+  # Outras formas aceitas (opcional). Só ponha grafias que o calibrate_wake.py
+  # mostrar como frequentes E que não sejam palavras comuns: um alias como
+  # "atrás" faria o assistente disparar em conversa normal. O nome antigo
+  # ("Jarvix") NÃO é aceito, a menos que você o coloque aqui.
+  aliases: []
+
+  case_sensitive: false
+  normalize_accents: true
+
+  # false = só a palavra exata (ou um alias). true = aproximado, com nota
+  # mínima fuzzy_threshold (0-100): ativa mais e dispara sozinho mais.
+  fuzzy_matching: false
+  fuzzy_threshold: 88
+
+  # A palavra precisa vir no começo da fala (1ª ou 2ª palavra, sem contar "ei",
+  # "oi", "bom dia", "por favor"): "comprei um atlas de geografia" não ativa.
+  # -1 = qualquer lugar.
+  max_position: 1
+
+  # Põe a palavra no prompt do Whisper, para ele escrever do jeito certo.
+  whisper_prompt: true
+
 wake:
-  word: Jarvix
-
-  # Rede de segurança para quando o Whisper errar a grafia mesmo com o
-  # hotwords. Todas estas apareceram em testes reais. Adicione o que surgir
-  # no log em "Sem ativação (melhor: 'xxx' = NN)".
-  # CUIDADO: não coloque aqui nada que soe como palavra comum. "já avisar"
-  # apareceu numa transcrição, mas casaria com "já avisei" numa conversa
-  # normal e o assistente dispararia sozinho.
-  variants:
-    - jarvix
-    - jarvis
-    - jarves
-    - jarvez
-    - jarvic
-    - jarvies
-    - charvix
-    - jervix
-    - jervis
-    - jervi
-    - jarvik
-    - jarvics
-
-  # 0 a 100. Menor = ativa mais fácil (e dispara sozinho mais vezes).
-  threshold: 82
-
   reply: "Pois não?"
   beep: true
 
   # Segundos de espera pelo comando depois de acordar.
   command_timeout_s: 8.0
 
-  # Permite dizer tudo de uma vez: "Jarvix, ativar modo trabalho".
+  # Permite dizer tudo de uma vez: "Atlas, que horas são?".
   allow_inline_command: true
 
 tts:
-  # edge = vozes neurais da Microsoft (precisa de internet, cai para o SAPI sozinho)
-  # sapi = voz do Windows, offline e robótica
-  engine: edge
+  # piper = voz neural OFFLINE (models/piper/), com o SAPI de reserva
+  # sapi  = voz do Windows, offline e robótica
+  # edge  = vozes neurais da Microsoft, ONLINE (viola o modo offline; o
+  #         offline_check.py reprova). Nunca é usada como reserva de outro motor.
+  # Para trocar a voz Piper: python tools/tts_samples.py --tocar
+  engine: piper
+
+  # Voz Piper (arquivo em models/piper/; baixe com tools/warmup.py --piper-ptbr)
+  # e velocidade (1.0 = normal; 1.1 = 10% mais rápido).
+  piper_voice: pt_BR-cadu-medium
+  piper_speed: 1.0
 
   # Veja as opções com: python tools/list_voices.py
   # Masculinas: pt-BR-AntonioNeural, pt-BR-FabioNeural, pt-BR-JulioNeural
@@ -131,7 +178,9 @@ tts:
 
 speaker:
   # Trava por voz: só quem estiver em voices/ pode usar comandos com require_auth.
-  enabled: true
+  # Desligada por enquanto: qualquer voz executa qualquer comando. Para religar,
+  # volte para true; o perfil cadastrado em voices/ continua lá.
+  enabled: false
 
   # strict = bloqueia quem não reconhecer
   # warn   = deixa passar e só registra no log (use para calibrar o threshold)
@@ -139,7 +188,7 @@ speaker:
 
   # Similaridade mínima (0 a 1). Menor = mais permissivo.
   # Este 0.58 é o valor calibrado pelo enroll.py em 02/09/2026: o cadastro do
-  # 'lucas' teve 0.699 num teste com gravação que ficou de fora, e a margem de
+  # usuário principal teve 0.699 num teste com gravação que ficou de fora, e a margem de
   # 0.12 abaixo disso absorve variação de dia ruim, gripe e distância do mic.
   threshold: 0.58
 
@@ -148,10 +197,78 @@ speaker:
 behavior:
   unknown_reply: "Não entendi o comando."
 
+  # Privacidade: o que ele ouve SEM a palavra de ativação (conversa de quem
+  # está perto do microfone) não é gravado em texto no logs\jarvix.log, só
+  # "fala ignorada". true = grava o texto (o jarvix_monitor.bat e o --debug
+  # ligam isto sozinhos, para calibrar).
+  log_ignored_speech: false
+
   # Quão parecida a frase precisa ser de alguma do commands.yaml (0 a 100).
   intent_threshold: 78
 
   log_level: INFO
 
+  # A resposta falada ("Abrindo o YouTube.") e a ação rodam ao mesmo tempo:
+  # a ação não espera o TTS terminar. true = volta ao jeito antigo (fala
+  # primeiro, depois age). Um comando só pode pedir isso com 'wait_reply: true'
+  # no commands.yaml. A confirmação ("tem certeza?") e o "Pois não?" sempre
+  # esperam a fala terminar.
+  reply_before_action: false
+
   confirm_yes: [sim, isso, confirma, confirmar, pode, claro, aham, positivo]
   confirm_no: [não, nao, cancela, cancelar, esquece, para, negativo]
+
+weather:
+  # Cidade usada quando você não fala uma: "Jarvix, vai chover hoje?".
+  # Escreva como no Climatempo (com ou sem acento). Para outra cidade, fale:
+  # "Jarvix, previsão do tempo em Curitiba".
+  default_city: "São Paulo"
+
+  # Segundos de espera pelo site antes de desistir.
+  timeout_s: 8.0
+
+# Perfis: sobreposições de "audio" e "stt" para usos diferentes do mesmo
+# microfone. O assistente (comandos curtos) usa as seções acima; os perfis só
+# valem onde são pedidos:  python tools/transcribe.py --ditado
+#                          python tools/transcribe.py --profile ditado
+#                          python tools/benchmark.py --profile ditado ...
+# Para voltar ao comportamento antigo do --ditado, apague a linha
+# cut_search_ms abaixo (fica o corte exato aos 30 s).
+profiles:
+  ditado:
+    audio:
+      # Pausa de respiração não encerra o trecho.
+      silence_ms: 1500
+      # 30 s é a janela que o Whisper processa de uma vez.
+      max_speech_ms: 30000
+      # Medido no texto de referência (bench/): o corte exato aos 30 s partiu
+      # "se o programa" e custou 5 erros; cortando na pausa, nenhum.
+      cut_search_ms: 3000
+    stt:
+      # Ditado não tem pressa de comando: beam 5 custou ~+35% de tempo e
+      # tirou 2 erros no texto de referência (12 -> 10 em 144 palavras).
+      beam_size: 5
+      # Retranscreve trecho longo que voltou vazio (ver stt.empty_retry_*).
+      # Sem efeito no texto de referência (10 erros com e sem); recuperou o
+      # trecho de 28 s em todos os 14 níveis de volume testados.
+      empty_retry_lead_ms: 500
+
+  # Máxima precisão no ditado, 100% local: large-v3-turbo sem quantização
+  # (~1,6 GB). Precisa do modelo em models\whispercpp:
+  #   .venv\Scripts\python tools\warmup.py --whispercpp large-v3-turbo --quant f16
+  # Conjunto dev: 6 erros em 243 palavras nos ditados longos (q4_0: 8). Na RX
+  # 7600 ~1,8 GB de VRAM; sem GPU é bem lento (use o "ditado").
+  #   python tools/transcribe.py --profile ditado_preciso
+  ditado_preciso:
+    audio:
+      silence_ms: 1500
+      max_speech_ms: 30000
+      cut_search_ms: 3000
+    stt:
+      command_model: large-v3-turbo
+      # f16 = sem quantização: o mais preciso do conjunto dev (WER 2,5% nos
+      # ditados longos). Na GPU, ~0,06 s por segundo de fala; na CPU, lento.
+      quant: ""
+      beam_size: 5
+      empty_retry_lead_ms: 500
+

@@ -35,9 +35,11 @@ if errorlevel 1 (
 )
 
 echo Abrindo os projetos no VS Code...
-call code -n "C:\DEV\api_lingueto"
+rem %~dp0 e a pasta deste .bat (scripts\). Troque projeto-1 e projeto-2
+rem pelas pastas dos seus projetos, ao lado da pasta do Jarvix.
+call code -n "%~dp0..\..\projeto-1"
 timeout /t 1 /nobreak >nul
-call code -n "C:\DEV\app_inglesh"
+call code -n "%~dp0..\..\projeto-2"
 
 echo Modo trabalho pronto.
 endlocal

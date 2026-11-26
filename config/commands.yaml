@@ -3,7 +3,10 @@
 # Cada comando tem:
 #   id            nome interno, único
 #   phrases       jeitos de falar a mesma coisa (quanto mais variações, melhor)
-#   reply         o que ele fala ANTES de executar (opcional)
+#   reply         o que ele fala ao executar (opcional). A ação começa junto
+#                 com a fala, sem esperar o TTS terminar
+#   wait_reply    true = só executa depois de terminar de falar o reply (use se
+#                 a ação atrapalhar a fala, ex.: tocar som alto). Padrão false
 #   require_auth  true = só voz cadastrada em voices/ pode rodar
 #   confirm       pergunta um "tem certeza?" e espera um "sim" (opcional)
 #   enabled       false desliga o comando sem apagar
@@ -15,22 +18,38 @@
 #   batch    path: scripts/x.bat, args: [...], wait: false, console: false
 #   shell    command: "..." ou [lista], cwd:, wait: false, console: false
 #   open     target: URL, pasta, arquivo ou nome de app
-#   media    op: volume_up|volume_down|mute|play_pause|next|previous|stop, steps: 5
+#   web      op: open|search, query: "{alvo}", sites: {apelido: url}
+#   weather  day: today|tomorrow|now, focus: full|rain|temp, city: "{cidade}"
+#   browser  op: open|youtube_play|youtube_first|close, url:, query: "{termo}"
+#            (pilota o Chrome do Jarvix com Selenium; veja jarvix/browser.py)
+#   media   op: volume_up|volume_down|mute|play_pause|next|previous|stop, steps: 5
 #   system   op: lock|sleep|shutdown|restart|cancel, delay: 15
 #   say      text: "..."
 #   builtin  op: time|date|xampp_status
+#
+# Frases com lacuna: uma frase pode terminar com {nome}, que captura o resto
+# da fala. "abrir {alvo}" + "abre o mercado livre" -> alvo = "mercado livre".
+# Use {nome} no reply e nas ações para repassar o valor. Uma lacuna por frase,
+# sempre no fim. Frase fixa quase exata ("abre o youtube") ganha da lacuna.
+#
+# Caminhos relativos partem da pasta do Jarvix, não importa de onde ele foi
+# iniciado: "scripts/x.bat" fica dentro dela e "../projeto" fica ao lado dela.
+# Caminhos absolutos ("D:/projeto") continuam valendo.
 #
 # Depois de editar: menu da bandeja -> "Recarregar comandos" (não precisa reiniciar).
 
 commands:
   # ------------------------------------------------------------ modo trabalho
   #
-  # ESTES COMANDOS SAO DESTA MAQUINA. Num PC diferente, C:/xampp e as
-  # pastas de C:/DEV nao existem, e ele vai responder "Nao consegui.
-  # A pasta ... nao existe". Ajuste os caminhos ou ponha 'enabled: false'.
+  # EXEMPLO, desligado: sobe o XAMPP (C:/xampp) e abre as pastas dos seus
+  # projetos no VS Code. Troque os caminhos e ponha 'enabled: true'. Com
+  # caminhos errados ele responde "Nao consegui. A pasta ... nao existe".
+  # Comandos desta maquina: copie este arquivo para commands.local.yaml
+  # (fora do git); quando ele existe, o Jarvix usa ele no lugar deste.
   # Os demais comandos (hora, data, volume, sites) funcionam em qualquer PC.
 
   - id: modo_trabalho
+    enabled: false
     phrases:
       - ativar modo trabalho
       - ativa o modo trabalho
@@ -47,8 +66,8 @@ commands:
         services: [apache, mysql]
       - type: vscode
         paths:
-          - "C:/DEV/api_lingueto"
-          - "C:/DEV/app_inglesh"
+          - "C:/caminho/do/projeto-1"
+          - "C:/caminho/do/projeto-2"
 
   # Pronto para usar — está desligado só porque você não pediu na v1.
   # Troque para 'enabled: true' quando quiser.
@@ -68,11 +87,13 @@ commands:
 
   # ------------------------------------------------------- abrir apps e sites
 
+  # Abre no Chrome do Jarvix (Selenium), e não no navegador padrão: assim
+  # "abre o primeiro vídeo" logo depois consegue clicar na mesma janela.
   - id: abrir_youtube
     phrases: [abrir youtube, abre o youtube, coloca o youtube]
     reply: "Abrindo o YouTube."
     actions:
-      - { type: open, target: "https://www.youtube.com" }
+      - { type: browser, op: open, url: "https://www.youtube.com" }
 
   - id: abrir_whatsapp
     phrases: [abrir whatsapp, abre o whatsapp, abre o zap]
@@ -108,7 +129,193 @@ commands:
     phrases: [abrir pasta dev, abre a pasta de projetos, abrir meus projetos]
     reply: "Abrindo a pasta de projetos."
     actions:
-      - { type: open, target: "C:/DEV" }
+      - { type: open, target: ".." }
+
+  # ------------------------------------------- qualquer site, sem cadastrar
+  #
+  # "Jarvix, abre o netflix" -> pergunta ao DuckDuckGo qual é o site e só abre
+  # se o domínio bater com o nome (netflix.com). No seu navegador de sempre.
+  # "Jarvix, abre g1 ponto com ponto br" -> abre https://g1.com.br direto.
+  # "Jarvix, abre receita de bolo" -> NÃO abre nada: diz para usar "pesquisar".
+  # Os comandos fixos acima continuam valendo e têm prioridade.
+  # Se um site real for recusado ou cair no lugar errado, ponha um apelido em
+  # 'sites'. Sem 'reply' de propósito: o "Abrindo..." só é dito depois de
+  # confirmar que o site existe.
+
+  - id: abrir_site
+    phrases:
+      - "abrir site {alvo}"
+      - "abre o site {alvo}"
+      - "abrir {alvo}"
+      - "abre {alvo}"
+      - "abra {alvo}"
+      - "acessar {alvo}"
+      - "acessa {alvo}"
+      - "entra no {alvo}"
+      - "entrar no {alvo}"
+    actions:
+      - type: web
+        op: open
+        query: "{alvo}"
+        sites:
+          zap: "https://web.whatsapp.com"
+          email: "https://mail.google.com"
+          gmail: "https://mail.google.com"
+          drive: "https://drive.google.com"
+          google drive: "https://drive.google.com"
+          chat gpt: "https://chatgpt.com"
+          claude: "https://claude.ai"
+          # A busca devolve a versão internacional ou outro domínio destes:
+          mercado livre: "https://www.mercadolivre.com.br"
+          amazon: "https://www.amazon.com.br"
+          magalu: "https://www.magazineluiza.com.br"
+
+  # ---------------------------------------------- YouTube pilotado (Selenium)
+  #
+  # O Jarvix abre o Chrome dele, busca e CLICA no primeiro vídeo.
+  # Na primeira vez, entre na sua conta do YouTube nessa janela: sem login a
+  # página inicial vem vazia e "abre o primeiro vídeo" não tem o que clicar.
+
+  - id: youtube_tocar
+    phrases:
+      - "toca {termo}"
+      - "tocar {termo}"
+      - "assistir {termo}"
+      - "coloca no youtube {termo}"
+      - "procura no youtube {termo}"
+      - "pesquisa no youtube {termo}"
+      - "pesquisar no youtube {termo}"
+      - "abre o primeiro video de {termo}"
+      - "abrir o primeiro video de {termo}"
+      - "primeiro video de {termo}"
+      - "abre o video de {termo}"
+    actions:
+      - { type: browser, op: youtube_play, query: "{termo}" }
+
+  - id: youtube_primeiro_video
+    phrases:
+      - abre o primeiro video
+      - abrir o primeiro video
+      - acessa o primeiro video
+      - acessar o primeiro video
+      - clica no primeiro video
+      - toca o primeiro video
+      - primeiro video
+      - abre o primeiro video do youtube
+      - coloca o primeiro video
+    actions:
+      - { type: browser, op: youtube_first }
+
+  - id: fechar_navegador
+    phrases: [fechar o navegador, fecha o navegador, fecha o chrome, fechar o chrome]
+    reply: "Fechando o navegador."
+    actions:
+      - { type: browser, op: close }
+
+  - id: pesquisar
+    phrases:
+      - "pesquisar no google {termo}"
+      - "pesquisa no google {termo}"
+      - "pesquisar {termo}"
+      - "pesquisa {termo}"
+      - "pesquise {termo}"
+      - "procurar {termo}"
+      - "procura {termo}"
+      - "buscar {termo}"
+      - "busca {termo}"
+      - "jogar no google {termo}"
+    reply: "Pesquisando {termo}."
+    actions:
+      - { type: web, op: search, query: "{termo}" }
+
+  # ------------------------------------------------------ previsão do tempo
+  #
+  # Dados lidos do Climatempo com BeautifulSoup. Sem cidade na frase, usa
+  # 'weather.default_city' do settings.yaml.
+
+  - id: tempo_hoje
+    phrases:
+      - previsao do tempo
+      - qual a previsao do tempo
+      - previsao de hoje
+      - previsao do tempo para hoje
+      - como vai estar o tempo hoje
+      - como esta o tempo
+      - como esta o clima
+      - "previsao do tempo {cidade}"
+      - "qual a previsao do tempo {cidade}"
+      - "como esta o tempo {cidade}"
+      - "como esta o clima {cidade}"
+      - "tempo em {cidade}"
+      - "clima em {cidade}"
+    actions:
+      - { type: weather, day: today, city: "{cidade}" }
+
+  - id: tempo_amanha
+    phrases:
+      - previsao para amanha
+      - previsao do tempo para amanha
+      - qual a previsao para amanha
+      - como vai estar o tempo amanha
+      - "previsao para amanha {cidade}"
+      - "previsao do tempo para amanha {cidade}"
+      - "como vai estar o tempo amanha {cidade}"
+    actions:
+      - { type: weather, day: tomorrow, city: "{cidade}" }
+
+  - id: chuva_hoje
+    phrases:
+      - vai chover
+      - vai chover hoje
+      - chance de chuva
+      - qual a chance de chuva
+      - preciso levar guarda chuva
+      - "vai chover {cidade}"
+      - "vai chover hoje {cidade}"
+      - "chance de chuva {cidade}"
+    actions:
+      - { type: weather, day: today, focus: rain, city: "{cidade}" }
+
+  - id: chuva_amanha
+    phrases:
+      - vai chover amanha
+      - chance de chuva amanha
+      - "vai chover amanha {cidade}"
+      - "chance de chuva amanha {cidade}"
+    actions:
+      - { type: weather, day: tomorrow, focus: rain, city: "{cidade}" }
+
+  - id: maxima_minima
+    phrases:
+      - qual a maxima
+      - qual a minima
+      - qual a maxima de hoje
+      - qual a minima de hoje
+      - maxima e minima
+      - temperatura maxima
+      - temperatura minima
+      - "maxima e minima {cidade}"
+      - "qual a maxima {cidade}"
+      - "qual a minima {cidade}"
+    actions:
+      - { type: weather, day: today, focus: temp, city: "{cidade}" }
+
+  - id: temperatura_agora
+    phrases:
+      - qual a temperatura
+      - qual a temperatura agora
+      - quantos graus esta fazendo
+      - quantos graus esta
+      - quantos graus
+      - esta frio
+      - esta calor
+      - temperatura agora
+      - "temperatura {cidade}"
+      - "qual a temperatura {cidade}"
+      - "quantos graus esta fazendo {cidade}"
+      - "quantos graus {cidade}"
+    actions:
+      - { type: weather, day: now, city: "{cidade}" }
 
   # -------------------------------------------------------- controle do PC
 

@@ -1,4 +1,4 @@
-"""Lista os microfones disponíveis, com o índice para o settings.yaml.
+"""Lista os microfones disponíveis e mostra qual é o padrão do Windows.
 
     python tools/list_devices.py
 """
@@ -26,12 +26,8 @@ def main() -> int:
         print(f"  [{index:>2}] {name}")
         print(f"       {channels} canal(is), {api}{mark}")
 
-    print("\nEm 'audio.input_device' (config/settings.yaml) você pode pôr:")
-    print("  - o NOME (ou parte dele), ex: input_device: \"High Definition Audio\"")
-    print("    Recomendado: os números mudam quando você pluga/desconecta áudio,")
-    print("    e pelo nome o Jarvix escolhe sozinho o driver de menor latência.")
-    print("  - o número, ex: input_device: 17")
-    print("  - null, para sempre seguir o padrão do Windows.")
+    print("\nO Jarvix sempre ouve o padrão do Windows. Para trocar de microfone,")
+    print("mude o padrão em Configurações > Som > Entrada.")
     print("\nPara conferir se ele está captando: python tools/mic_test.py")
     return 0
 

@@ -1,0 +1,37 @@
+{
+  "_origem": "Gerados com whisper-quantize do whisper.cpp v1.9.6 (commit 96ec4d98) a partir dos f16 oficiais de huggingface.co/ggerganov/whisper.cpp (SHA-256 conferido no download). Pesos do Whisper: licença MIT.",
+  "arquivos": {
+    "ggml-tiny-q4_0.bin": {
+      "sha256": "b19643e85a695ac4bd0576d43ae26641ca6d2f9cf3768ae57f20cfb7ade6fe56",
+      "bytes": 25321817
+    },
+    "ggml-base-q5_0.bin": {
+      "sha256": "0238cb211a43e8ec0c64c0c4f98d4dbd22682579fa2ab20b49f083c529e7d1f3",
+      "bytes": 55295433
+    },
+    "ggml-base-q4_0.bin": {
+      "sha256": "b290745a596d1c667ee10ea33ac87757370327d58286769341ebcf052807798c",
+      "bytes": 46471049
+    },
+    "ggml-small-q5_0.bin": {
+      "sha256": "23ad5215d37677f8eb8cbc41b4d0d4e451229f811be5206ff116dd9337eba748",
+      "bytes": 175209663
+    },
+    "ggml-small-q4_0.bin": {
+      "sha256": "f6099c17a4305c6d173ef90ab6f15150dcbb85332b7831313bf36a378d7c5a85",
+      "bytes": 145458015
+    },
+    "ggml-medium-q4_0.bin": {
+      "sha256": "6c8fed17fcd5635c2bebe863e256556d51db335147f2e968349c69a9d0fb8e65",
+      "bytes": 444493363
+    },
+    "ggml-large-v3-turbo-q5_1.bin": {
+      "sha256": "05265418cae607e28c62db4095612e2c1967885d87cbda5a104834414b563ac8",
+      "bytes": 624065675
+    },
+    "ggml-large-v3-turbo-q4_0.bin": {
+      "sha256": "2ceb779ca61ce46ed6e9aa43c4a0f8a89a37f683df3c0ba3119238fcd5852155",
+      "bytes": 473992235
+    }
+  }
+}

@@ -1,6 +1,6 @@
 """Cadastra uma voz autorizada.
 
-    python tools/enroll.py --name lucas      # grava e cria o perfil
+    python tools/enroll.py --name seu-nome   # grava e cria o perfil
     python tools/enroll.py --list            # mostra quem já está cadastrado
     python tools/enroll.py --delete fulano   # remove um perfil
 
@@ -122,11 +122,7 @@ def main() -> int:
         parser.error("grave pelo menos 3 frases para o perfil ficar estável")
 
     canal = max(0, settings.audio.input_channel)
-    device = resolve_input_device(
-        args.device if args.device is not None else settings.audio.input_device,
-        SAMPLE_RATE,
-        canal + 1,
-    )
+    device = resolve_input_device(args.device, SAMPLE_RATE, canal + 1)
     existing = VOICES_DIR / f"{name}.npy"
     if existing.exists():
         answer = input(f"O perfil '{name}' já existe. Substituir? [s/N] ").strip().lower()

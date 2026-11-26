@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import ROOT
+from .monitor import event
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +82,7 @@ def run_actions(actions: list[dict[str, Any]]) -> list[str]:
         if fn is None:
             raise ActionError(f"Não conheço a ação '{kind}'.")
         log.info("Ação %d/%d: %s %s", index + 1, len(actions), kind, _summarize(action))
+        event("action", f"{index + 1}/{len(actions)} {kind}  {_summarize(action)}")
         result = fn(action)
         if result:
             spoken.append(result)
@@ -88,16 +90,26 @@ def run_actions(actions: list[dict[str, Any]]) -> list[str]:
 
 
 def _summarize(action: dict[str, Any]) -> str:
-    return ", ".join(f"{k}={v!r}" for k, v in action.items() if k != "type")
+    def short(value: Any) -> str:
+        # Listas de apelidos ('sites') poluiriam o log e o monitor.
+        if isinstance(value, dict) and len(value) > 2:
+            return f"{{{len(value)} itens}}"
+        return repr(value)
+
+    return ", ".join(f"{k}={short(v)}" for k, v in action.items() if k != "type")
 
 
 # ---------------------------------------------------------------- utilidades
 
 
 def _resolve_path(raw: str) -> Path:
-    """Caminhos relativos são relativos à raiz do projeto."""
+    """Caminhos relativos são relativos à raiz do projeto (a pasta do Jarvix).
+
+    O `resolve()` tira o ".." do caminho: "../api" vira "C:\\DEV\\api", e não
+    "C:\\DEV\\jarvix\\..\\api", que apareceria assim no log e no VS Code.
+    """
     path = Path(os.path.expandvars(str(raw))).expanduser()
-    return path if path.is_absolute() else (ROOT / path)
+    return path if path.is_absolute() else (ROOT / path).resolve()
 
 
 def _spawn(
@@ -158,7 +170,7 @@ def _xampp(action: dict[str, Any]) -> str | None:
     roda o mysqld em primeiro plano (travaria o assistente). Por isso os
     executáveis são lançados direto, em modo detached.
     """
-    root = Path(action.get("root", XAMPP_ROOT))
+    root = _resolve_path(action.get("root", XAMPP_ROOT))
     op = str(action.get("op", "start")).lower()
     services = action.get("services") or ["apache", "mysql"]
     if op not in ("start", "stop"):
@@ -260,7 +272,7 @@ def _vscode(action: dict[str, Any]) -> str | None:
     new_window = bool(action.get("new_window", True))
 
     for index, raw in enumerate(paths):
-        target = Path(os.path.expandvars(str(raw))).expanduser()
+        target = _resolve_path(raw)
         if not target.exists():
             raise ActionError(f"A pasta {target} não existe.")
 
@@ -356,14 +368,16 @@ def _open(action: dict[str, Any]) -> str | None:
     target = os.path.expandvars(str(target))
 
     if "://" in target:
+        event("open", target)
         try:
             os.startfile(target)  # noqa: S606 - abrir URL é a intenção
         except OSError as exc:
             raise ActionError(f"Não consegui abrir {target}: {exc}") from exc
         return None
 
-    path = Path(target).expanduser()
+    path = _resolve_path(target)
     if path.exists():
+        event("open", str(path))
         try:
             os.startfile(str(path))  # noqa: S606
         except OSError as exc:
@@ -443,6 +457,127 @@ def _builtin(action: dict[str, Any]) -> str | None:
         return f"Apache está {apache} e o MySQL está {mysql}."
 
     raise ActionError(f"builtin: 'op' inválido '{op}'. Use time, date ou xampp_status.")
+
+
+@handler("web")
+def _web(action: dict[str, Any]) -> str | None:
+    """Abre um site pelo nome ou pesquisa no Google, no navegador padrão.
+
+    op: open   query: "{alvo}"   sites: {apelido: url}   (apelidos opcionais)
+    op: search query: "{termo}"
+    """
+    from . import web
+
+    op = str(action.get("op", "open")).lower()
+    query = str(action.get("query", "")).strip()
+    if not query:
+        raise ActionError("Não entendi o que era para abrir.")
+
+    spoken: str | None = None
+    if op == "open":
+        # Só abre se o nome for de um site de verdade; procurar coisas é com
+        # "pesquisar". Por isso o "Abrindo..." é dito aqui, depois de achar o
+        # site, e não no 'reply' do YAML (que falaria antes da verificação).
+        aliases = action.get("sites") or {}
+        if not isinstance(aliases, dict):
+            raise ActionError("web: 'sites' precisa ser um bloco apelido: url.")
+        try:
+            site = web.find_site(query, {str(k): str(v) for k, v in aliases.items()})
+        except web.SiteLookupError as exc:
+            raise ActionError("Os buscadores não responderam, então não sei se esse site existe.") from exc
+        if site.url is None:
+            return f"Não achei um site chamado {site.name}. Para procurar, diga: pesquisar {site.name}."
+        url, spoken = site.url, f"Abrindo {site.name}."
+    elif op == "search":
+        url = web.search_url(query)
+    else:
+        raise ActionError(f"web: 'op' inválido '{op}'. Use open ou search.")
+
+    log.info("web %s %r -> %s", op, query, url)
+    event("open", url)
+    try:
+        os.startfile(url)  # noqa: S606 - abrir no navegador padrão é a intenção
+    except OSError as exc:
+        raise ActionError(f"Não consegui abrir o navegador: {exc}") from exc
+    return spoken
+
+
+@handler("browser")
+def _browser(action: dict[str, Any]) -> str | None:
+    """Pilota o Chrome do Jarvix com Selenium (ver jarvix/browser.py).
+
+    op: open           url: "https://..."      abre na janela controlada
+    op: youtube_play   query: "{termo}"        busca e clica no primeiro vídeo
+                                               (sem termo = primeiro vídeo da página)
+    op: youtube_first                          primeiro vídeo da página aberta
+    op: close                                  fecha a janela do Jarvix
+    """
+    from .browser import BrowserError, browser, clean_youtube_query
+
+    op = str(action.get("op", "")).lower()
+    try:
+        if op == "open":
+            url = str(action.get("url", "")).strip()
+            if "://" not in url:
+                raise ActionError("browser open: falta 'url' com https://.")
+            browser.open(url)
+            return None
+        if op in ("youtube_play", "youtube_first"):
+            query = clean_youtube_query(str(action.get("query", ""))) if op == "youtube_play" else ""
+            if query:
+                title = browser.youtube_search_and_play(query)
+            else:
+                title = browser.youtube_first_video()
+            return f"Tocando {title}." if title else "Abrindo o primeiro vídeo."
+        if op == "close":
+            browser.close()
+            return None
+    except BrowserError as exc:
+        raise ActionError(str(exc)) from exc
+    raise ActionError(f"browser: 'op' inválido '{op}'. Use open, youtube_play, youtube_first ou close.")
+
+
+_WEATHER_DAYS = {"today", "tomorrow", "now"}
+_WEATHER_FOCUS = {"full", "rain", "temp"}
+
+
+@handler("weather")
+def _weather(action: dict[str, Any]) -> str | None:
+    """Previsão do tempo (Climatempo + BeautifulSoup).
+
+    day:   today | tomorrow | now        (padrão today)
+    focus: full | rain | temp            (padrão full; ignorado em 'now')
+    city:  "{cidade}" ou vazio           (vazio = weather.default_city)
+    """
+    from . import weather
+    from .text import tokens
+
+    day = str(action.get("day", "today")).lower()
+    focus = str(action.get("focus", "full")).lower()
+    if day not in _WEATHER_DAYS:
+        raise ActionError(f"weather: 'day' inválido '{day}'. Use today, tomorrow ou now.")
+    if focus not in _WEATHER_FOCUS:
+        raise ActionError(f"weather: 'focus' inválido '{focus}'. Use full, rain ou temp.")
+
+    # A lacuna da cidade às vezes traz o dia junto: "previsao do tempo para
+    # amanha em curitiba" -> cidade="amanha em curitiba".
+    words = tokens(str(action.get("city", "")))
+    if "amanha" in words and day == "today":
+        day = "tomorrow"
+    words = [w for w in words if w not in {"hoje", "amanha", "agora"}]
+    while words and words[0] in {"em", "de", "do", "da", "no", "na", "para", "pra"}:
+        words.pop(0)
+    city_name = " ".join(words) or weather.default_city()
+    if not city_name:
+        raise ActionError("Diga a cidade ou configure weather.default_city no settings.yaml.")
+
+    try:
+        city = weather.find_city(city_name)
+        if day == "now":
+            return weather.describe_now(weather.now(city))
+        return weather.describe_day(weather.forecast(city, day), day, focus)
+    except weather.WeatherError as exc:
+        raise ActionError(str(exc)) from exc
 
 
 def known_types() -> list[str]:

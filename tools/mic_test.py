@@ -45,18 +45,15 @@ def main() -> int:
     args = parser.parse_args()
 
     settings = load_settings()
-    spec = args.device if args.device is not None else settings.audio.input_device
     canal = max(0, settings.audio.input_channel)
     try:
-        device = resolve_input_device(spec, SAMPLE_RATE, canal + 1)
+        device = resolve_input_device(args.device, SAMPLE_RATE, canal + 1)
     except Exception as exc:  # noqa: BLE001
         print(f"ERRO: {exc}")
         return 1
 
     entry = next((d for d in list_input_devices() if d[0] == device), None)
-    if device is None:
-        print("Microfone: padrão do Windows")
-    elif entry:
+    if entry:
         print(f"Microfone: [{entry[0]}] {entry[1]}  ({entry[3]})")
     else:
         print(f"Microfone: [{device}]")
@@ -201,9 +198,9 @@ def main() -> int:
     audio = normalize_peak(np.concatenate(frases)) if frases else audio
 
     print("\n--- Transcrição (o que o Jarvix entenderia) ---")
-    from jarvix.stt import Transcriber
+    from jarvix.stt import create_transcriber
 
-    transcriber = Transcriber(settings.stt.command_model, settings.stt)
+    transcriber = create_transcriber(settings.stt.command_model, settings.stt)
     texto = transcriber.transcribe(audio)
     print(f"  {texto!r}" if texto else "  (nada reconhecido)")
 
@@ -211,7 +208,7 @@ def main() -> int:
         from jarvix.intents import IntentMatcher
         from jarvix.wakeword import WakeWordDetector
 
-        deteccao = WakeWordDetector(settings.wake).detect(texto)
+        deteccao = WakeWordDetector.from_settings(settings).detect(texto)
         if deteccao:
             print(f"\n  Palavra de ativação: OK ('{deteccao.matched}', score {deteccao.score:.0f})")
             if deteccao.remainder:
@@ -227,7 +224,7 @@ def main() -> int:
         else:
             print("\n  Palavra de ativação: NÃO detectada.")
             print(f"  O Whisper escreveu {texto!r}. Se aí dentro tem a sua tentativa de")
-            print("  dizer 'Jarvix', copie como ele escreveu para 'wake.variants'")
+            print(f"  dizer '{settings.activation.word}', rode tools/calibrate_wake.py (sugere activation.aliases)")
             print("  no config/settings.yaml.")
     return 0
 
