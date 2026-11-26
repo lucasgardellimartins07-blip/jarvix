@@ -1,0 +1,59 @@
+# Roteiro complementar para validar uma palavra de ativação (padrão: Atlas).
+#
+#   .venv\Scripts\python tools\record_dataset.py --roteiro ativacao --palavra Atlas --listar
+#   .venv\Scripts\python tools\record_dataset.py --roteiro ativacao --palavra Atlas
+#
+# Vai para bench/dataset_ativacao_<palavra>/ (fora do git), com manifesto e
+# divisão dev/teste próprios. Não mexe nas 178 gravações de bench/dataset/.
+# "{palavra}" é trocado pela palavra escolhida.
+
+# Palavra sozinha (o assistente deve acordar e perguntar "Pois não?").
+isolada:
+  - {id: iso01, texto: "{palavra}.", instrucao: "Normal, como chamaria alguém na sala."}
+  - {id: iso02, texto: "{palavra}.", instrucao: "Rápido, quase engolindo a palavra."}
+  - {id: iso03, texto: "{palavra}.", instrucao: "Devagar, bem pronunciado."}
+  - {id: iso04, texto: "{palavra}.", instrucao: "Mais baixo que o normal (sem sussurrar)."}
+  - {id: iso05, texto: "{palavra}.", instrucao: "A uns 1,5 m do microfone, voz normal."}
+  - {id: iso06, texto: "Ei, {palavra}.", instrucao: "Normal."}
+  - {id: iso07, texto: "{palavra}?", instrucao: "Como pergunta, chamando a atenção."}
+  - {id: iso08, texto: "Bom dia, {palavra}.", instrucao: "Normal."}
+  - {id: iso09, texto: "{palavra}.", instrucao: "Normal, de novo (outra tomada)."}
+  - {id: iso10, texto: "{palavra}.", instrucao: "Rápido, de novo."}
+
+# Quantos comandos do commands.yaml (escolha fixa) e a velocidade sugerida,
+# alternada entre os itens para cobrir ritmos naturais diferentes.
+comandos_inline: 30
+comandos_duas_etapas: 15
+velocidades: [normal, "um pouco mais rápido", "um pouco mais devagar"]
+
+# Palavras/frases que soam parecido com a palavra. Nenhuma pode ativar.
+# Chave = palavra (minúsculas, sem acento). Para outra palavra, acrescente
+# uma lista aqui; sem lista, só a categoria "conversa" é gravada.
+semelhantes:
+  atlas:
+    - "Vamos atrás dele agora."
+    - "O atleta correu muito na prova."
+    - "A tela travou de novo."
+    - "O Atlético ganhou ontem à noite."
+    - "O oceano Atlântico é enorme."
+    - "Ele chegou atrasado na reunião."
+    - "As aulas voltam amanhã."
+    - "Atlanta fica nos Estados Unidos."
+    - "A lata de tinta está vazia."
+    - "Até lá, a gente conversa."
+    - "Ela trás o bolo depois."
+    - "Atrás da porta tem uma caixa."
+
+# Conversa normal sem intenção de chamar o assistente (inclui a palavra fora
+# do começo da frase e comandos ditos sem chamar). Nenhuma pode ativar.
+conversa:
+  - "Comprei um {palavra_min} de geografia para a escola."
+  - "O {palavra_min} está na estante da sala."
+  - "Eu vi aquele {palavra_min} do corpo humano na biblioteca."
+  - "Abre o YouTube para mim."
+  - "Que horas são agora?"
+  - "Aumenta o volume que eu não estou ouvindo."
+  - "Ele disse que vai voltar mais tarde."
+  - "Você viu onde eu deixei a chave do carro?"
+  - "Amanhã eu preciso acordar cedo."
+  - "Desliga o computador quando terminar."
