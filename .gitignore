@@ -1,9 +1,31 @@
-# Tudo aqui é recriado pelo install.ps1 ou gerado em uso.
-# O passo a passo para recuperar cada item está no README, em
-# "Instalação a partir do GitHub".
+# Jarvix — o que NUNCA entra no git.
+# Tudo aqui é recriado (install.ps1, warmup.py, build_whisper.ps1,
+# build_installer.ps1) ou é dado pessoal. Como recuperar cada item: README,
+# "Instalação a partir do GitHub (desenvolvimento)" e docs/GERAR_VERSAO.md.
 
-# --- ambiente Python (install.ps1 recria) ---
-# A .venv tem caminhos absolutos desta máquina e ocupa ~1.2 GB.
+# ============================================================ dados pessoais
+# Perfis de voz: dados biométricos. Cada um cadastra o seu (tools/enroll.py).
+voices/
+# Gravações do conjunto de testes (tools/record_dataset.py): a sua voz.
+# Os roteiros (bench/roteiros/) e os textos de referência são versionados.
+bench/dataset/
+bench/dataset_ativacao_*/
+# Configuração desta máquina, segredos, anotações.
+config/settings.local.yaml
+config/*.local.yaml
+.env
+util.txt
+# Termos pessoais usados pela varredura do build do instalador.
+*.local.txt
+# Perfil do Chrome do Jarvix (logins do YouTube etc.).
+browser_profile/
+# Logs e diagnósticos (descrevem a máquina e o que foi dito).
+logs/
+*.log
+diagnostico_jarvix.json
+
+# ============================================================ ambiente Python
+# A .venv tem caminhos absolutos desta máquina (~1,2 GB): o install.ps1 recria.
 .venv/
 venv/
 env/
@@ -16,31 +38,44 @@ dist/
 .mypy_cache/
 .ruff_cache/
 
-# --- modelos baixados: Whisper e ECAPA (install.ps1 rebaixa, ~700 MB) ---
+# ============================================================ modelos e binários
+# Modelos (whisper.cpp ggml, Piper, ECAPA) e caches: tools/warmup.py.
 models/
-
-# --- ícone dos atalhos (install.ps1 gera com tools/make_icon.py) ---
+# whisper.cpp compilado: native/build_whisper.ps1.
+jarvix/bin/
+native/_build/
+native/_src/
+# Ícones gerados por tools/make_icon.py.
 assets/jarvix.ico
+installer/launcher/jarvix.ico
+# Rede de segurança: binários e áudio fora das pastas acima também não entram.
+*.bin
+*.onnx
+*.gguf
+*.ckpt
+*.pt
+*.wav
+*.mp3
+*.flac
+*.whl
+*.exe
+*.dll
+*.pyd
 
-# --- perfis de voz: dados biométricos, nunca versionar ---
-# Cada um cadastra a própria voz com tools/enroll.py.
-voices/
-
-# --- logs ---
-logs/
-*.log
-
-# --- config local com caminhos/segredos da máquina ---
-config/settings.local.yaml
-.env
-
-# --- saída do package.ps1 ---
+# ============================================================ pacotes e instalador
+# package.ps1 (zip) e o que ele gera.
 *.zip
+MANIFEST.sha256
+requirements.lock
+wheels/
+installers/
+# installer/build_installer.ps1: árvore, downloads, instalador e logs.
+installer/_build/
+installer/_cache/
+installer/_saida/
+installer/_build_log.txt
 
-# --- anotações pessoais ---
-util.txt
-
-# --- editores e Windows ---
+# ============================================================ editores e Windows
 .vscode/
 .idea/
 Thumbs.db
