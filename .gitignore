@@ -80,3 +80,7 @@ installer/_build_log.txt
 .idea/
 Thumbs.db
 desktop.ini
+
+# Documentação local
+/CHANGELOG.md
+/README.md
