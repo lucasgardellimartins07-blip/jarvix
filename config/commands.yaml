@@ -21,7 +21,8 @@
 #   web      op: open|search, query: "{alvo}", sites: {apelido: url}
 #   weather  day: today|tomorrow|now, focus: full|rain|temp, city: "{cidade}"
 #   browser  op: open|youtube_play|youtube_first|close, url:, query: "{termo}"
-#            (pilota o Chrome do Jarvix com Selenium; veja jarvix/browser.py)
+#            (abre no navegador padrão e usa Selenium para buscar vídeos)
+#   spotify  query: "{termo}" (toca a primeira faixa no aplicativo do Spotify)
 #   media   op: volume_up|volume_down|mute|play_pause|next|previous|stop, steps: 5
 #   system   op: lock|sleep|shutdown|restart|cancel, delay: 15
 #   say      text: "..."
@@ -87,8 +88,7 @@ commands:
 
   # ------------------------------------------------------- abrir apps e sites
 
-  # Abre no Chrome do Jarvix (Selenium), e não no navegador padrão: assim
-  # "abre o primeiro vídeo" logo depois consegue clicar na mesma janela.
+  # Abre no navegador padrão e guarda a página para "abre o primeiro vídeo".
   - id: abrir_youtube
     phrases: [abrir youtube, abre o youtube, coloca o youtube]
     reply: "Abrindo o YouTube."
@@ -170,16 +170,18 @@ commands:
           amazon: "https://www.amazon.com.br"
           magalu: "https://www.magazineluiza.com.br"
 
-  # ---------------------------------------------- YouTube pilotado (Selenium)
+  # ------------------------------------------------------ YouTube e Spotify
   #
-  # O Jarvix abre o Chrome dele, busca e CLICA no primeiro vídeo.
-  # Na primeira vez, entre na sua conta do YouTube nessa janela: sem login a
-  # página inicial vem vazia e "abre o primeiro vídeo" não tem o que clicar.
+  # A busca usa Selenium em segundo plano e abre o vídeo no navegador padrão.
 
   - id: youtube_tocar
     phrases:
       - "toca {termo}"
       - "tocar {termo}"
+      - "reproduz {termo}"
+      - "reproduzir {termo}"
+      - "toca no spotify {termo}"
+      - "toca no youtube {termo}"
       - "assistir {termo}"
       - "coloca no youtube {termo}"
       - "procura no youtube {termo}"
@@ -208,7 +210,6 @@ commands:
 
   - id: fechar_navegador
     phrases: [fechar o navegador, fecha o navegador, fecha o chrome, fechar o chrome]
-    reply: "Fechando o navegador."
     actions:
       - { type: browser, op: close }
 

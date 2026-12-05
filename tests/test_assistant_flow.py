@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from jarvix import assistant as assistant_module  # noqa: E402
-from jarvix.config import Command, Settings  # noqa: E402
+from jarvix.config import Command, Settings, load_commands  # noqa: E402
 
 TTS_SECONDS = 0.4
 
@@ -94,6 +94,47 @@ class ActionRecorder:
 
 
 AUDIO = np.zeros(16000, dtype=np.float32)
+
+
+class MusicSelectionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.bot, _ = make(load_commands(ROOT / "config" / "commands.yaml"))
+        self.bot.speak = mock.Mock()
+        self.run_actions = self.enterContext(mock.patch.object(assistant_module, "run_actions", return_value=[]))
+
+    def test_platform_in_request_plays_directly(self) -> None:
+        self.bot.simulate("toca Yellow no Spotify")
+        self.run_actions.assert_called_once_with([{"type": "spotify", "query": "yellow"}])
+        self.bot.speak.assert_not_called()
+
+    def test_asks_then_preserves_song_when_answered_by_voice(self) -> None:
+        self.bot.simulate("toca Yellow do Coldplay")
+        self.bot.speak.assert_called_once_with("No YouTube ou no Spotify?", wait=True)
+        self.run_actions.assert_not_called()
+
+        self.bot.command_stt = FakeStt("No YouTube")
+        self.bot._on_utterance(AUDIO)
+        self.run_actions.assert_called_once_with([{"type": "browser", "op": "youtube_play", "query": "yellow do coldplay"}])
+        self.assertEqual(self.bot.state, assistant_module.State.IDLE)
+
+    def test_asks_for_title_when_no_song_was_named(self) -> None:
+        self.bot.simulate("coloca uma música")
+        self.bot.simulate("Spotify")
+        self.bot.speak.assert_called_with("Qual música você quer ouvir?", wait=True)
+        self.run_actions.assert_not_called()
+
+        self.bot.simulate("Yellow")
+        self.run_actions.assert_called_once_with([{"type": "spotify", "query": "yellow"}])
+
+    def test_legacy_play_command_accepts_spotify(self) -> None:
+        command = Command(
+            id="youtube_tocar",
+            phrases=["toca {termo}"],
+            actions=[{"type": "browser", "op": "youtube_play", "query": "{termo}"}],
+        )
+        bot, _ = make([command])
+        bot.simulate("toca no Spotify Yellow")
+        self.run_actions.assert_called_once_with([{"type": "spotify", "query": "yellow"}])
 
 
 class RetranscriptionTest(unittest.TestCase):

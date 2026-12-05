@@ -57,6 +57,45 @@ class IntentMatch:
     slots: dict[str, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class MusicRequest:
+    query: str
+    service: str | None = None
+
+
+def music_service(text: str) -> str | None:
+    words = set(normalize(text).replace("you tube", "youtube").replace("spotifai", "spotify").split())
+    services = words & {"youtube", "spotify"}
+    return services.pop() if len(services) == 1 else None
+
+
+def music_request(intent: IntentMatch) -> MusicRequest | None:
+    phrase = normalize(intent.phrase)
+    query = normalize(intent.slots.get("termo", ""))
+    if intent.command.id == "abrir_spotify" and strip_fillers(phrase) == "coloca musica":
+        return MusicRequest(query)
+    if intent.command.id != "youtube_tocar" or not phrase.startswith(("toca ", "tocar ", "reproduz ", "reproduzir ")):
+        return None
+
+    service = music_service(phrase)
+    if service is None:
+        words = query.split()
+        prepositions = {"no", "na", "pelo", "pela", "em"}
+        if len(words) > 1 and words[0] in prepositions and music_service(words[1]):
+            words.pop(0)
+        for index in (0, -1):
+            if words and (declared := music_service(words[index])):
+                service = declared
+                words.pop(index)
+                if words and words[index] in prepositions:
+                    words.pop(index)
+                query = " ".join(words)
+                break
+    if query in {"a musica", "uma musica", "musica", "a faixa", "uma faixa", "faixa"}:
+        query = ""
+    return MusicRequest(query, service)
+
+
 @dataclass
 class _Template:
     command: Command

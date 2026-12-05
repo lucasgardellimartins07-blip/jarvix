@@ -367,6 +367,9 @@ def _open(action: dict[str, Any]) -> str | None:
         raise ActionError("open: falta a chave 'target'.")
     target = os.path.expandvars(str(target))
 
+    if target.lower().startswith(("http://", "https://")):
+        _open_web_url(target)
+        return None
     if "://" in target:
         event("open", target)
         try:
@@ -494,47 +497,95 @@ def _web(action: dict[str, Any]) -> str | None:
         raise ActionError(f"web: 'op' inválido '{op}'. Use open ou search.")
 
     log.info("web %s %r -> %s", op, query, url)
+    _open_web_url(url)
+    return spoken
+
+
+def _open_web_url(url: str, *, music: bool = False) -> None:
+    from .browser_tabs import BrowserTabError, browser_tabs
+
     event("open", url)
     try:
-        os.startfile(url)  # noqa: S606 - abrir no navegador padrão é a intenção
+        browser_tabs.open(url, music=music)
+    except BrowserTabError as exc:
+        raise ActionError(str(exc)) from exc
     except OSError as exc:
         raise ActionError(f"Não consegui abrir o navegador: {exc}") from exc
-    return spoken
 
 
 @handler("browser")
 def _browser(action: dict[str, Any]) -> str | None:
-    """Pilota o Chrome do Jarvix com Selenium (ver jarvix/browser.py).
+    """Abre páginas e vídeos no navegador padrão.
 
-    op: open           url: "https://..."      abre na janela controlada
-    op: youtube_play   query: "{termo}"        busca e clica no primeiro vídeo
-                                               (sem termo = primeiro vídeo da página)
-    op: youtube_first                          primeiro vídeo da página aberta
-    op: close                                  fecha a janela do Jarvix
+    op: open           url: "https://..."      abre a página
+    op: youtube_play   query: "{termo}"        abre o primeiro vídeo da busca
+    op: youtube_first                          abre o primeiro vídeo da página aberta pelo Jarvix
+    op: close                                  fecha as abas abertas pelo Jarvix
     """
     from .browser import BrowserError, browser, clean_youtube_query
+    from .browser_tabs import BrowserTabError, browser_tabs
 
     op = str(action.get("op", "")).lower()
+    spoken = None
+    music = op in ("youtube_play", "youtube_first")
     try:
-        if op == "open":
+        if op == "close":
+            browser.close()
+            closed = browser_tabs.close_opened()
+            if closed == 0:
+                return "Não encontrei abas abertas pelo Jarvix."
+            return "Fechei a aba do Jarvix." if closed == 1 else f"Fechei {closed} abas do Jarvix."
+        elif op == "open":
             url = str(action.get("url", "")).strip()
             if "://" not in url:
                 raise ActionError("browser open: falta 'url' com https://.")
-            browser.open(url)
-            return None
-        if op in ("youtube_play", "youtube_first"):
+        elif music:
             query = clean_youtube_query(str(action.get("query", ""))) if op == "youtube_play" else ""
             if query:
-                title = browser.youtube_search_and_play(query)
+                url, title = browser.youtube_search(query)
             else:
-                title = browser.youtube_first_video()
-            return f"Tocando {title}." if title else "Abrindo o primeiro vídeo."
-        if op == "close":
-            browser.close()
-            return None
-    except BrowserError as exc:
+                url, title = browser.youtube_first_video()
+            spoken = f"Tocando {title}." if title else "Abrindo o primeiro vídeo."
+        else:
+            raise ActionError(f"browser: 'op' inválido '{op}'. Use open, youtube_play, youtube_first ou close.")
+    except (BrowserError, BrowserTabError) as exc:
         raise ActionError(str(exc)) from exc
-    raise ActionError(f"browser: 'op' inválido '{op}'. Use open, youtube_play, youtube_first ou close.")
+
+    _open_web_url(url, music=music)
+    browser.remember_page(url)
+    if music:
+        from comtypes import COMError
+
+        from . import spotify
+
+        try:
+            spotify.pause_started_track()
+        except (COMError, OSError) as exc:
+            log.warning("Não consegui pausar a faixa anterior do Spotify: %s", exc)
+    return spoken
+
+
+@handler("spotify")
+def _spotify(action: dict[str, Any]) -> str:
+    from comtypes import COMError
+
+    from . import spotify
+    from .browser_tabs import BrowserTabError, browser_tabs
+
+    query = str(action.get("query", "")).strip()
+    if not query:
+        raise ActionError("Diga o nome da música que você quer ouvir no Spotify.")
+    try:
+        title = spotify.play(query)
+    except spotify.SpotifyError as exc:
+        raise ActionError(str(exc)) from exc
+    except (COMError, OSError) as exc:
+        raise ActionError("Não consegui controlar o aplicativo do Spotify.") from exc
+    try:
+        browser_tabs.close_opened(music_only=True)
+    except BrowserTabError as exc:
+        log.warning("Não consegui fechar a aba de música do YouTube: %s", exc)
+    return f"Tocando {title} no Spotify."
 
 
 _WEATHER_DAYS = {"today", "tomorrow", "now"}

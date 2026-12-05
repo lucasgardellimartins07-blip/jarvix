@@ -13,4 +13,4 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 if os.environ.get("JARVIX_ALLOW_DOWNLOAD") != "1":
     os.environ["HF_HUB_OFFLINE"] = "1"
 
-__version__ = "0.1.0-alpha"
+__version__ = "0.2.0-dev"

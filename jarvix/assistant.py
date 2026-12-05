@@ -24,6 +24,7 @@ import logging
 import queue
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime
 from enum import Enum, auto
 
@@ -33,7 +34,7 @@ from . import tts, weather
 from .actions import ActionError, run_actions
 from .audio import Microphone, beep
 from .config import LOGS_DIR, Command, Settings
-from .intents import IntentMatch, IntentMatcher, fill_slots, read_confirmation
+from .intents import IntentMatch, IntentMatcher, fill_slots, music_request, music_service, read_confirmation
 from .monitor import event, quote
 from .speaker import SpeakerVerifier
 from .stt import Transcriber, create_transcriber
@@ -125,6 +126,8 @@ class State(Enum):
     IDLE = auto()
     WAITING_COMMAND = auto()
     CONFIRMING = auto()
+    WAITING_MUSIC_SERVICE = auto()
+    WAITING_MUSIC_TITLE = auto()
 
 
 class Assistant:
@@ -153,6 +156,7 @@ class Assistant:
         self.state = State.IDLE
         self._deadline = 0.0
         self._pending: IntentMatch | None = None
+        self._pending_music_service: str | None = None
         self._paused = threading.Event()
         self._stop = threading.Event()
 
@@ -278,8 +282,14 @@ class Assistant:
             self._on_idle_utterance(audio, duration)
         elif self.state is State.WAITING_COMMAND:
             self._on_command_utterance(audio, duration)
-        else:
+        elif self.state is State.CONFIRMING:
             self._on_confirmation_utterance(audio, duration)
+        else:
+            assert self.command_stt
+            started = time.monotonic()
+            text = self.command_stt.transcribe(audio)
+            self._stt_s += time.monotonic() - started
+            self._answer_music(text)
 
     def _on_idle_utterance(self, audio: np.ndarray, duration: float) -> None:
         assert self.wake_stt and self.command_stt
@@ -390,11 +400,54 @@ class Assistant:
 
         self._execute(intent)
 
-    def _execute(self, intent: IntentMatch) -> None:
+    def _answer_music(self, text: str) -> None:
+        pending = self._pending
+        if pending is None:
+            self._reset_state()
+            return
+
+        event("heard", f"{quote(text)} (resposta sobre a música)")
+        self._form = "musica"
+        if text.strip().lower().rstrip(".!?") in {"cancela", "cancelar", "desiste"}:
+            self._reset_state()
+            self.speak("Ok, cancelado.")
+            return
+
+        if self.state is State.WAITING_MUSIC_SERVICE:
+            service = music_service(text)
+            if service:
+                self._reset_state()
+                self._execute(pending, service=service)
+            else:
+                self.speak("Diga YouTube ou Spotify.", wait=True)
+                self._enter(State.WAITING_MUSIC_SERVICE)
+        elif text.strip():
+            service = self._pending_music_service
+            self._reset_state()
+            self._execute(replace(pending, slots={**pending.slots, "termo": text}), service=service)
+
+    def _execute(self, intent: IntentMatch, *, service: str | None = None) -> None:
         command = intent.command
         # "{alvo}" / "{cidade}" do YAML viram o que foi falado na lacuna.
         actions = fill_slots(command.actions, intent.slots)
-        if command.reply:
+        music = music_request(intent)
+        if music is not None:
+            service = music.service or service
+            if service is None or not music.query:
+                self._pending = intent
+                self._pending_music_service = service
+                if service is None:
+                    self.speak("No YouTube ou no Spotify?", wait=True)
+                    self._enter(State.WAITING_MUSIC_SERVICE)
+                else:
+                    self.speak("Qual música você quer ouvir?", wait=True)
+                    self._enter(State.WAITING_MUSIC_TITLE)
+                return
+            if service == "spotify":
+                actions = [{"type": "spotify", "query": music.query}]
+            else:
+                actions = [{"type": "browser", "op": "youtube_play", "query": music.query}]
+        if command.reply and music is None:
             # Por padrão a ação começa junto com a fala da resposta. Comandos
             # cuja ação depende de a fala ter terminado usam wait_reply: true.
             wait = command.wait_reply or self.settings.behavior.reply_before_action
@@ -482,6 +535,7 @@ class Assistant:
     def _reset_state(self) -> None:
         self.state = State.IDLE
         self._pending = None
+        self._pending_music_service = None
         self._deadline = 0.0
 
     # -- teste sem microfone -------------------------------------------
@@ -491,5 +545,8 @@ class Assistant:
         log.info("Simulando: %r", text)
         event("heard", f"{quote(text)}  (simulado, sem microfone)")
         self._speech_end = None
-        self._handle_command(text, audio=None)
+        if self.state in (State.WAITING_MUSIC_SERVICE, State.WAITING_MUSIC_TITLE):
+            self._answer_music(text)
+        else:
+            self._handle_command(text, audio=None)
         self.wait_speech(timeout=60)

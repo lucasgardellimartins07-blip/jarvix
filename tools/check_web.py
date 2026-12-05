@@ -5,7 +5,7 @@ trocadas por registros, e o script confere o que TERIA acontecido.
 
     .venv\\Scripts\\python tools\\check_web.py            (completo, usa internet)
     .venv\\Scripts\\python tools\\check_web.py --offline  (só o que não usa rede)
-    .venv\\Scripts\\python tools\\check_web.py --browser  (+ Selenium de verdade: abre o Chrome)
+    .venv\\Scripts\\python tools\\check_web.py --browser  (+ busca real no YouTube em segundo plano)
 
 Seções:
     1. Dependências       bs4 e requests instalados e no requirements.txt
@@ -16,7 +16,7 @@ Seções:
     6. Sites (internet)   DuckDuckGo: sites reais abrem, o resto é recusado
     7. Clima (internet)   Climatempo + BeautifulSoup: números coerentes
     8. Ponta a ponta      assistente completo: o que ele fala e o que abre
-    9. Selenium           (só com --browser) busca e clica no YouTube de verdade
+    9. Selenium           (só com --browser) busca no YouTube de verdade e captura o link enviado ao Windows
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from unittest.mock import Mock, call, patch
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -154,9 +155,10 @@ def check_matching(settings, commands) -> None:
         check(f"{text!r} -> {expected} {slots or ''}", got == expected and got_slots == slots, detail)
 
     detector = WakeWordDetector.from_settings(settings)
-    inline = detector.detect("Jarvix, abre o netflix")
+    phrase = f"{detector.word}, abre o netflix"
+    inline = detector.detect(phrase)
     match = matcher.match(inline.remainder) if inline and inline.remainder else None
-    check("tudo junto: 'Jarvix, abre o netflix' -> abrir_site",
+    check(f"tudo junto: {phrase!r} -> abrir_site",
           bool(match and match.command.id == "abrir_site"),
           f"resto={inline.remainder!r}" if inline else "palavra de ativação não detectada")
 
@@ -324,14 +326,19 @@ def check_end_to_end(settings, commands, online: bool) -> None:
     spoken: list[str] = []
     real_startfile = os.startfile
     os.startfile = lambda target, *a, **k: opened.append(str(target))  # type: ignore[assignment]
+    controls_patch = patch("jarvix.browser_tabs._controls")
+    controls = controls_patch.start().return_value.__enter__.return_value
+    controls.tabs.return_value = {}
+    controls.new_tab.return_value = None
 
-    # Selenium falso: registra o que o Chrome do Jarvix faria, sem abrir nada.
+    # Simula a busca e deixa o assistente escolher como abrir o link retornado.
     fake = browser_module.browser
-    real_methods = (fake.open, fake.youtube_search_and_play, fake.youtube_first_video, fake.close)
-    fake.open = lambda url: opened.append(f"chrome:{url}")  # type: ignore[method-assign]
-    fake.youtube_search_and_play = lambda q: (opened.append(f"chrome:youtube_busca:{q}"), "Video Falso")[1]  # type: ignore[method-assign]
-    fake.youtube_first_video = lambda: (opened.append("chrome:youtube_primeiro"), "Video Falso")[1]  # type: ignore[method-assign]
-    fake.close = lambda: opened.append("chrome:fechar")  # type: ignore[method-assign]
+    real_methods = (fake.remember_page, fake.youtube_search, fake.youtube_first_video, fake.close)
+    video_url = "https://www.youtube.com/watch?v=video-falso"
+    fake.remember_page = Mock()
+    fake.youtube_search = Mock(return_value=(video_url, "Video Falso"))
+    fake.youtube_first_video = Mock(return_value=(video_url, "Video Falso"))
+    fake.close = Mock()
     try:
         bot = assistant_module.Assistant(settings, commands)
         bot.speak = lambda text, wait=False: spoken.append(text)  # type: ignore[method-assign]
@@ -343,21 +350,31 @@ def check_end_to_end(settings, commands, online: bool) -> None:
             return list(opened), list(spoken)
 
         o, s = run("abre o youtube")
-        check("'abre o youtube' abre no Chrome do Jarvix", o == ["chrome:https://www.youtube.com"], f"{o} {s}")
+        check("'abre o youtube' usa o navegador padrão", o == ["https://www.youtube.com"], f"{o} {s}")
+        check("  e guarda a página para o próximo comando",
+              fake.remember_page.call_args == call("https://www.youtube.com"))
 
         o, s = run("abre o primeiro vídeo")
-        check("'abre o primeiro vídeo' clica no primeiro vídeo da página", o == ["chrome:youtube_primeiro"], f"{o} {s}")
+        check("'abre o primeiro vídeo' abre o vídeo da página no navegador padrão",
+              fake.youtube_first_video.call_count == 1 and o == [video_url], f"{o} {s}")
         check("  e fala o título", s == ["Tocando Video Falso."], f"{s}")
 
         o, s = run("toca Coldplay no YouTube")
-        check("'toca Coldplay no YouTube' busca 'coldplay' e clica", o == ["chrome:youtube_busca:coldplay"], f"{o}")
+        check("'toca Coldplay no YouTube' busca 'coldplay' e abre o vídeo no navegador padrão",
+              fake.youtube_search.call_args == call("coldplay") and o == [video_url], f"{o}")
 
         o, s = run("abre o primeiro vídeo de receita de bolo")
-        check("'abre o primeiro vídeo de receita de bolo' busca e clica",
-              o == ["chrome:youtube_busca:receita de bolo"], f"{o}")
+        check("'abre o primeiro vídeo de receita de bolo' busca e abre o vídeo no navegador padrão",
+              fake.youtube_search.call_args == call("receita de bolo") and o == [video_url], f"{o}")
+
+        o, s = run("fecha o navegador")
+        check("'fecha o navegador' encerra a sessão de busca", fake.close.call_count == 1 and not o, f"{o} {s}")
 
         o, s = run("abre o instagram")
         check("'abre o instagram' abre pela lista embutida", o == ["https://www.instagram.com"], f"{o} {s}")
+
+        o, s = run("abre o google drive")
+        check("'abre o google drive' usa o navegador padrão", o == ["https://drive.google.com"], f"{o} {s}")
 
         o, s = run("Abril, Xis!")
         check("'Abril, Xis!' (X mal transcrito) abre x.com", o == ["https://x.com"], f"{o} {s}")
@@ -367,7 +384,7 @@ def check_end_to_end(settings, commands, online: bool) -> None:
 
         o, s = run("Esse é o primeiro vídeo do YouTube.")
         check("'Esse é o primeiro vídeo do YouTube.' NÃO reabre o YouTube",
-              "chrome:https://www.youtube.com" not in o, f"{o}")
+              "https://www.youtube.com" not in o, f"{o}")
 
         o, s = run("O que houve amanhã em Sorocaba?")
         check("'O que houve amanhã em Sorocaba?' NÃO ativa o modo trabalho",
@@ -408,33 +425,31 @@ def check_end_to_end(settings, commands, online: bool) -> None:
         o, s = run("previsão do tempo em cidadequenaoexiste")
         check("cidade inexistente: responde sem travar", len(s) == 1 and "Não" in s[0], f"{s}")
     finally:
+        controls_patch.stop()
         os.startfile = real_startfile  # type: ignore[assignment]
-        fake.open, fake.youtube_search_and_play, fake.youtube_first_video, fake.close = real_methods  # type: ignore[method-assign]
+        fake.remember_page, fake.youtube_search, fake.youtube_first_video, fake.close = real_methods  # type: ignore[method-assign]
 
 
 def check_browser_real() -> None:
-    section("9. Chrome do Jarvix de verdade (Selenium) — ABRE UMA JANELA")
-    from jarvix.browser import BrowserError, browser
+    section("9. Busca real do YouTube em segundo plano")
+    from jarvix.actions import ActionError, run_actions
+    from jarvix.browser import browser
 
     started = time.monotonic()
     try:
-        title = browser.youtube_search_and_play("coldplay yellow")
-        driver = browser.driver()
-        check("busca no YouTube e clica no primeiro vídeo", "/watch" in driver.current_url,
-              f"{title!r} em {time.monotonic() - started:.1f}s")
-        time.sleep(4)
-        playing = driver.execute_script("const v=document.querySelector('video'); return v ? !v.paused : null")
-        check("o vídeo está tocando", playing is True, f"video.paused = {not playing}")
-
-        driver.get("https://www.youtube.com")
-        try:
-            title = browser.youtube_first_video()
-            check("primeiro vídeo da página inicial", "/watch" in driver.current_url, repr(title))
-        except BrowserError as exc:
-            skip("primeiro vídeo da página inicial",
-                 f"{exc} (normal antes de entrar na sua conta na janela do Jarvix)")
-    except BrowserError as exc:
-        check("Chrome do Jarvix abre", False, str(exc))
+        with patch("os.startfile") as startfile, patch("jarvix.browser_tabs._controls") as access:
+            controls = access.return_value.__enter__.return_value
+            controls.tabs.return_value = {}
+            controls.new_tab.return_value = None
+            reply = run_actions([{"type": "browser", "op": "youtube_play", "query": "coldplay yellow"}])
+        url = startfile.call_args.args[0] if startfile.called else ""
+        check("busca no YouTube e envia o vídeo ao navegador padrão",
+              startfile.call_count == 1 and urlparse(url).path == "/watch",
+              f"{reply!r} em {time.monotonic() - started:.1f}s")
+        check("a sessão de busca continua na página de resultados",
+              urlparse(browser.driver().current_url).path == "/results")
+    except ActionError as exc:
+        check("busca em segundo plano", False, str(exc))
     finally:
         browser.close()
 
@@ -444,7 +459,7 @@ def main() -> int:
     parser.add_argument("--offline", action="store_true", help="pula o que precisa de internet")
     parser.add_argument("--verbose", action="store_true", help="mostra o log do Jarvix junto")
     parser.add_argument("--browser", action="store_true",
-                        help="testa também o Selenium de verdade (abre o Chrome do Jarvix na tela)")
+                        help="testa também a busca real do YouTube em segundo plano")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO if args.verbose else logging.CRITICAL,
@@ -468,8 +483,8 @@ def main() -> int:
     if args.browser:
         check_browser_real()
     else:
-        section("9. Chrome do Jarvix de verdade")
-        skip("Selenium abrindo o YouTube", "use --browser para testar (abre uma janela)")
+        section("9. Busca real do YouTube em segundo plano")
+        skip("Selenium buscando no YouTube", "use --browser para testar")
 
     print()
     if failures:
