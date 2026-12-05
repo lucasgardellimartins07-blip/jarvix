@@ -1,15 +1,10 @@
-# Jarvix — o que NUNCA entra no git.
-# Tudo aqui é recriado (install.ps1, warmup.py, build_whisper.ps1,
-# build_installer.ps1) ou é dado pessoal. Como recuperar cada item: README,
-# "Instalação a partir do GitHub (desenvolvimento)" e docs/GERAR_VERSAO.md.
+# Jarvix — arquivos locais, dados pessoais e saídas de build.
 
 # ============================================================ dados pessoais
 # Perfis de voz: dados biométricos. Cada um cadastra o seu (tools/enroll.py).
 voices/
-# Gravações do conjunto de testes (tools/record_dataset.py): a sua voz.
-# Os roteiros (bench/roteiros/) e os textos de referência são versionados.
-bench/dataset/
-bench/dataset_ativacao_*/
+# Gravações, roteiros e arquivos de referência dos benchmarks.
+/bench/
 # Configuração desta máquina, segredos, anotações.
 config/settings.local.yaml
 config/*.local.yaml
@@ -47,7 +42,6 @@ native/_build/
 native/_src/
 # Ícones gerados por tools/make_icon.py.
 assets/jarvix.ico
-installer/launcher/jarvix.ico
 # Rede de segurança: binários e áudio fora das pastas acima também não entram.
 *.bin
 *.onnx
@@ -69,11 +63,10 @@ MANIFEST.sha256
 requirements.lock
 wheels/
 installers/
-# installer/build_installer.ps1: árvore, downloads, instalador e logs.
-installer/_build/
-installer/_cache/
-installer/_saida/
-installer/_build_log.txt
+# Scripts, arquivos de build e saídas do instalador ficam locais.
+/installer/
+# O executável e seu checksum também ficam fora do Git se forem copiados.
+*.exe.sha256
 
 # ============================================================ editores e Windows
 .vscode/
@@ -84,3 +77,4 @@ desktop.ini
 # Documentação local
 /CHANGELOG.md
 /README.md
+/README.local.md
